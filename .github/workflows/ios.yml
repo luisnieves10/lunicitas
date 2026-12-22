@@ -8,6 +8,7 @@ name: App de iPhone
 on:
   push:
     branches: [main]
+    tags: ['testflight-*']
     paths: ['ios/**', '.github/workflows/ios.yml']
   pull_request:
     paths: ['ios/**']
@@ -20,7 +21,7 @@ on:
 
 jobs:
   compilar:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +38,7 @@ jobs:
           exit ${PIPESTATUS[0]}
 
   subir:
-    if: github.event_name == 'workflow_dispatch' && inputs.subir
+    if: (github.event_name == 'workflow_dispatch' && inputs.subir) || startsWith(github.ref, 'refs/tags/testflight-')
     runs-on: macos-15
     timeout-minutes: 45
     env:
