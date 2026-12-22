@@ -1,0 +1,73 @@
+# Sube LuniCitas a TestFlight cada vez que se empuja la rama "testflight".
+name: Subir a TestFlight
+on:
+  push:
+    branches: [testflight]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  subir:
+        description: 'Firmar y subir a App Store Connect (TestFlight)'
+        type: boolean
+        default: true
+
+jobs:
+  compilar:
+    if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/testflight'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Usar el Xcode más nuevo
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); echo "Usando $X"; sudo xcode-select -s "$X"; xcodebuild -version
+      - name: Generar el proyecto
+        run: brew install xcodegen && cd ios && xcodegen generate
+      - name: Compilar para el simulador (sin firmar)
+        run: |
+          cd ios
+          xcodebuild -project LuniCitas.xcodeproj -scheme LuniCitas -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -n 40
+          exit ${PIPESTATUS[0]}
+
+  subir:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      TEAM: ${{ secrets.APPLE_TEAM_ID }}
+      KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Comprobar los secretos
+        run: |
+          for v in TEAM KEY_ID ISSUER; do [ -n "${!v}" ] || { echo "Falta el secreto $v"; exit 1; }; done
+      - name: Usar el Xcode más nuevo
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); sudo xcode-select -s "$X"; xcodebuild -version
+      - name: Clave de App Store Connect
+        env:
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/claves"; printf '%s\n' "$P8" > "$RUNNER_TEMP/claves/AuthKey.p8"
+          echo "KEY_PATH=$RUNNER_TEMP/claves/AuthKey.p8" >> "$GITHUB_ENV"
+      - name: Generar el proyecto
+        run: brew install xcodegen && cd ios && xcodegen generate && sed -i '' "s/EQUIPO/$TEAM/" ExportOptions.plist
+      - name: Archivar y firmar
+        run: |
+          cd ios
+          xcodebuild -project LuniCitas.xcodeproj -scheme LuniCitas -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/LuniCitas.xcarchive" archive \
+            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" | tail -n 60
+          exit ${PIPESTATUS[0]}
+      - name: Subir a App Store Connect
+        run: |
+          cd ios
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/LuniCitas.xcarchive" -exportOptionsPlist ExportOptions.plist \
+            -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" | tail -n 60
+          exit ${PIPESTATUS[0]}
+      - name: Borrar la clave
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/claves"
