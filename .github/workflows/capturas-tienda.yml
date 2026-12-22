@@ -11,6 +11,8 @@ jobs:
       DEMO_PASS: ${{ secrets.DEMO_PASS }}
     steps:
       - run: pip install playwright pillow && python -m playwright install --with-deps chromium
+      - name: Probar conexión
+        run: curl -sS -m 30 -o /dev/null -w '%{http_code} %{time_total}s %{remote_ip}\n' https://lunicitas.com/admin.php || true
       - name: Tomar capturas
         run: |
           cat > cap.py <<'PY'
@@ -26,16 +28,16 @@ jobs:
               b = p.chromium.launch()
               c = b.new_context(viewport={"width": 440, "height": 956}, device_scale_factor=3, is_mobile=True, has_touch=True,
                                 user_agent=UA, locale="es-PR", timezone_id="America/Puerto_Rico")
-              pg = c.new_page()
-              pg.goto(B + "admin.php")
+              pg = c.new_page(); pg.set_default_timeout(90000)
+              pg.goto(B + "admin.php", wait_until="domcontentloaded")
               pg.fill("input[name=u]", os.environ["DEMO_USER"]); pg.fill("input[name=p]", os.environ["DEMO_PASS"])
-              pg.click("form button.btn"); pg.wait_for_load_state("networkidle")
+              pg.click("form button.btn"); pg.wait_for_load_state("domcontentloaded")
               for n, u in pags:
-                  pg.goto(B + u); pg.wait_for_load_state("networkidle"); pg.wait_for_timeout(800)
+                  pg.goto(B + u, wait_until="domcontentloaded"); pg.wait_for_timeout(800)
                   pg.screenshot(path=f"tienda/{n}.png")
               # Página pública de reservas (lo que ve el cliente)
               pg2 = b.new_context(viewport={"width": 440, "height": 956}, device_scale_factor=3, is_mobile=True, user_agent=UA, locale="es-PR").new_page()
-              pg2.goto(B + "barberia-demo"); pg2.wait_for_load_state("networkidle"); pg2.wait_for_timeout(1200)
+              pg2.goto(B + "barberia-demo", wait_until="domcontentloaded", timeout=90000); pg2.wait_for_timeout(1200)
               pg2.screenshot(path="tienda/7-reservas.png")
               b.close()
           PY
