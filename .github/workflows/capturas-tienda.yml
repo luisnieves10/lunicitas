@@ -1,0 +1,48 @@
+# Capturas para la App Store (iPhone 6.9", 1320x2868) con la cuenta de demostración.
+name: Capturas para la tienda
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  capturas:
+    runs-on: ubuntu-latest
+    env:
+      DEMO_USER: ${{ secrets.DEMO_USER }}
+      DEMO_PASS: ${{ secrets.DEMO_PASS }}
+    steps:
+      - run: pip install playwright pillow && python -m playwright install --with-deps chromium
+      - name: Tomar capturas
+        run: |
+          cat > cap.py <<'PY'
+          import os
+          from playwright.sync_api import sync_playwright
+          B = "https://lunicitas.com/"
+          UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 LuniCitasIOS/1"
+          pags = [("1-agenda-dia", "admin.php?v=dia&fecha=2026-12-23"), ("2-semana", "admin.php?v=semana&fecha=2026-12-23"),
+                  ("3-clientes", "admin.php?v=clientes"), ("4-servicios", "admin.php?v=servicios"),
+                  ("5-negocio", "admin.php?v=negocio"), ("6-analisis", "admin.php?v=analisis&fecha=2026-12-23")]
+          os.makedirs("tienda", exist_ok=True)
+          with sync_playwright() as p:
+              b = p.chromium.launch()
+              c = b.new_context(viewport={"width": 440, "height": 956}, device_scale_factor=3, is_mobile=True, has_touch=True,
+                                user_agent=UA, locale="es-PR", timezone_id="America/Puerto_Rico")
+              pg = c.new_page()
+              pg.goto(B + "admin.php")
+              pg.fill("input[name=u]", os.environ["DEMO_USER"]); pg.fill("input[name=p]", os.environ["DEMO_PASS"])
+              pg.click("form button.btn"); pg.wait_for_load_state("networkidle")
+              for n, u in pags:
+                  pg.goto(B + u); pg.wait_for_load_state("networkidle"); pg.wait_for_timeout(800)
+                  pg.screenshot(path=f"tienda/{n}.png")
+              # Página pública de reservas (lo que ve el cliente)
+              pg2 = b.new_context(viewport={"width": 440, "height": 956}, device_scale_factor=3, is_mobile=True, user_agent=UA, locale="es-PR").new_page()
+              pg2.goto(B + "barberia-demo"); pg2.wait_for_load_state("networkidle"); pg2.wait_for_timeout(1200)
+              pg2.screenshot(path="tienda/7-reservas.png")
+              b.close()
+          PY
+          python cap.py
+          python -c "from PIL import Image;import glob;[print(f, Image.open(f).size) for f in sorted(glob.glob('tienda/*.png'))]"
+      - name: Guardar en la rama "capturas-tienda"
+        run: |
+          cd tienda && git init -q && git checkout -q -b capturas-tienda && git add *.png
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Capturas para la App Store"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" capturas-tienda
