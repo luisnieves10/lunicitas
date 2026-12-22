@@ -21,8 +21,10 @@ jobs:
           B = "https://lunicitas.com/"
           UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 LuniCitasIOS/1"
           pags = [("1-agenda-dia", "admin.php?v=dia&fecha=2026-12-23"), ("2-semana", "admin.php?v=semana&fecha=2026-12-23"),
-                  ("3-clientes", "admin.php?v=clientes"), ("4-servicios", "admin.php?v=servicios"),
-                  ("5-negocio", "admin.php?v=negocio"), ("6-analisis", "admin.php?v=analisis&fecha=2026-12-23")]
+                  ("3-mes", "admin.php?v=mes&fecha=2026-12-23"), ("4-analisis", "admin.php?v=reporte&fecha=2026-12-23"),
+                  ("5-servicios", "admin.php?v=servicios"), ("6-enlace", "admin.php?v=negocio")]
+          # En la app de iPhone no se muestra nada del plan ni de pagos.
+          CSS = ".top [class^=plan-]{display:none!important} [data-instalar]{display:none!important}"
           os.makedirs("tienda", exist_ok=True)
           with sync_playwright() as p:
               b = p.chromium.launch()
@@ -33,7 +35,7 @@ jobs:
               pg.fill("input[name=u]", os.environ["DEMO_USER"]); pg.fill("input[name=p]", os.environ["DEMO_PASS"])
               pg.click("form button.btn"); pg.wait_for_load_state("domcontentloaded")
               for n, u in pags:
-                  pg.goto(B + u, wait_until="domcontentloaded"); pg.wait_for_timeout(800)
+                  pg.goto(B + u, wait_until="domcontentloaded"); pg.add_style_tag(content=CSS); pg.wait_for_timeout(1200)
                   pg.screenshot(path=f"tienda/{n}.png")
               # Página pública de reservas (lo que ve el cliente)
               pg2 = b.new_context(viewport={"width": 440, "height": 956}, device_scale_factor=3, is_mobile=True, user_agent=UA, locale="es-PR").new_page()
