@@ -20,7 +20,7 @@ on:
 
 jobs:
   compilar:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Usar el Xcode más nuevo
@@ -38,7 +38,7 @@ jobs:
   subir:
     if: github.event_name == 'workflow_dispatch' && inputs.subir
     needs: compilar
-    runs-on: macos-15
+    runs-on: macos-latest
     env:
       TEAM: ${{ secrets.APPLE_TEAM_ID }}
       KEY_ID: ${{ secrets.ASC_KEY_ID }}
