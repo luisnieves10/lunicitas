@@ -3,3 +3,9 @@
 "reintentar" = "Reintentar";
 "sin_conexion_titulo" = "Sin conexión";
 "sin_conexion_texto" = "Revisa tu internet y vuelve a intentarlo. Tus citas están guardadas.";
+"oferta_prueba" = "Los primeros %@ son gratis.";
+"tienda_no_disponible" = "La tienda de Apple no está disponible ahora. Inténtalo más tarde.";
+"compra_pendiente" = "Tu compra está pendiente de aprobación. Te avisaremos cuando se active.";
+"compra_error" = "No se pudo completar la compra.";
+"sin_compras" = "No encontramos una suscripción activa en este Apple ID.";
+"compra_no_verificada" = "Apple no pudo verificar la compra.";

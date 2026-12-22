@@ -2,7 +2,7 @@
 // LuniCitas — funciones compartidas por api.php, admin.php, install.php y recordatorios.php
 // Licencia AGPL-3.0
 
-const LC_VERSION_BD = 11;
+const LC_VERSION_BD = 12;
 const LC_STRIPE_VERSION = '2026-10-28.endive'; // versión fija de la API de Stripe
 const LC_DIAS_PRUEBA = 7; // días de prueba gratis; después la cuenta se cierra hasta que pague
 const LC_TIPOS = ['barberia' => 'Barbería', 'salon' => 'Salón de belleza', 'estetica' => 'Estética / spa'];
@@ -122,6 +122,11 @@ function lc_migrar($db) {
     'stripe_estado' => "VARCHAR(20) NOT NULL DEFAULT ''", // versión 4: active, trialing, past_due…
     'stripe_cancela' => 'DATE NULL',            // versión 5: día en que termina una suscripción cancelada
     'terminos_aceptados' => 'DATETIME NULL',    // versión 5: cuándo aceptó los términos y la privacidad
+    // versión 12: suscripción comprada dentro de la app de iPhone (App Store)
+    'apple_token' => "CHAR(36) NOT NULL DEFAULT ''",      // appAccountToken (UUID) que une la compra con el negocio
+    'apple_original' => "VARCHAR(40) NOT NULL DEFAULT ''", // originalTransactionId de la suscripción
+    'apple_estado' => "VARCHAR(20) NOT NULL DEFAULT ''",   // activa, cancelada, vencida, reembolsada
+    'apple_entorno' => "VARCHAR(12) NOT NULL DEFAULT ''",  // Production o Sandbox
   ];
   foreach ($planes as $c => $def) if (!lc_columna($db, 'negocios', $c)) $db->exec("ALTER TABLE negocios ADD $c $def");
 
@@ -386,6 +391,102 @@ function lc_stripe_firma_valida($payload, $cabecera, $secreto, $tolerancia = 300
   $esperada = hash_hmac('sha256', $t . '.' . $payload, $secreto);
   foreach ($firmas as $f) if (hash_equals($esperada, $f)) return true;
   return false;
+}
+
+// ── App Store (compras dentro de la app de iPhone) ──────
+// Producto de suscripción mensual. Debe coincidir con el que está creado en App Store Connect.
+const LC_APPLE_BUNDLE = 'com.lunicitas.app';
+const LC_APPLE_PRODUCTO = 'com.lunicitas.app.pro.mensual';
+// Huella SHA-256 del certificado raíz "Apple Root CA - G3" (apple.com/certificateauthority). Toda firma de Apple
+// debe terminar en este certificado; si no, se rechaza.
+const LC_APPLE_RAIZ_SHA256 = '63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179';
+
+function lc_b64url_dec($s) { return base64_decode(strtr($s, '-_', '+/') . str_repeat('=', (4 - strlen($s) % 4) % 4)); }
+
+// Firma ES256 en formato JWS (r||s de 64 bytes) a DER, que es lo que entiende OpenSSL.
+function lc_es256_a_der($sig) {
+  if (strlen($sig) !== 64) return '';
+  $ent = function ($x) { $x = ltrim($x, "\x00"); if ($x === '' || ord($x[0]) > 0x7f) $x = "\x00" . $x; return "\x02" . chr(strlen($x)) . $x; };
+  $c = $ent(substr($sig, 0, 32)) . $ent(substr($sig, 32));
+  return "\x30" . chr(strlen($c)) . $c;
+}
+
+// Verifica un JWS firmado por el App Store (transacción, renovación o aviso del servidor) y devuelve su contenido,
+// o null si la firma o la cadena de certificados no son de Apple.
+function lc_apple_jws($jws) {
+  $p = explode('.', (string)$jws);
+  if (count($p) !== 3) return null;
+  $cab = json_decode(lc_b64url_dec($p[0]), true);
+  if (($cab['alg'] ?? '') !== 'ES256' || !is_array($cab['x5c'] ?? null) || count($cab['x5c']) < 3) return null;
+  $pem = array_map(function ($c) { return "-----BEGIN CERTIFICATE-----\n" . chunk_split($c, 64, "\n") . "-----END CERTIFICATE-----\n"; }, $cab['x5c']);
+  [$hoja, $inter, $raiz] = $pem;
+  if (strtolower(hash('sha256', base64_decode($cab['x5c'][2]))) !== LC_APPLE_RAIZ_SHA256) return null;
+  // Cadena: la hoja la firma el intermedio y el intermedio la raíz de Apple
+  if (openssl_x509_verify($hoja, $inter) !== 1 || openssl_x509_verify($inter, $raiz) !== 1) return null;
+  // Los certificados deben estar vigentes y tener las marcas de Apple para el App Store
+  foreach ([$hoja, $inter] as $c) {
+    $i = openssl_x509_parse($c);
+    if (!$i || time() < $i['validFrom_time_t'] || time() > $i['validTo_time_t']) return null;
+  }
+  $txt = openssl_x509_read($hoja); openssl_x509_export($txt, $exp, false);
+  if (strpos($exp, '1.2.840.113635.100.6.11.1') === false) return null; // certificado de firmas del App Store
+  $clave = openssl_pkey_get_public($hoja);
+  if (!$clave) return null;
+  $ok = openssl_verify($p[0] . '.' . $p[1], lc_es256_a_der(lc_b64url_dec($p[2])), $clave, OPENSSL_ALGO_SHA256);
+  if ($ok !== 1) return null;
+  $datos = json_decode(lc_b64url_dec($p[1]), true);
+  return is_array($datos) ? $datos : null;
+}
+
+// UUID fijo de cada negocio para unir la compra de Apple con su cuenta (no contiene datos personales).
+function lc_apple_token($db, $neg) {
+  if (!empty($neg['apple_token'])) return $neg['apple_token'];
+  $b = random_bytes(16); $b[6] = chr((ord($b[6]) & 0x0f) | 0x40); $b[8] = chr((ord($b[8]) & 0x3f) | 0x80);
+  $u = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($b), 4));
+  $db->prepare("UPDATE negocios SET apple_token = ? WHERE id = ? AND apple_token = ''")->execute([$u, $neg['id']]);
+  $q = $db->prepare('SELECT apple_token FROM negocios WHERE id = ?'); $q->execute([$neg['id']]);
+  return (string)$q->fetchColumn();
+}
+
+// Aplica una transacción verificada de Apple al negocio. $negId: el negocio con la sesión abierta (compra desde la app)
+// o 0 (aviso del servidor de Apple: se busca por originalTransactionId o appAccountToken). Devuelve [ok, mensaje].
+function lc_apple_aplicar($db, array $tx, $negId = 0, $renov = []) {
+  if (($tx['bundleId'] ?? '') !== LC_APPLE_BUNDLE || ($tx['productId'] ?? '') !== LC_APPLE_PRODUCTO) return [false, 'Producto no reconocido'];
+  $orig = (string)($tx['originalTransactionId'] ?? '');
+  $tok = strtolower((string)($tx['appAccountToken'] ?? ''));
+  if ($orig === '') return [false, 'Sin transacción'];
+  $q = $db->prepare('SELECT id, apple_token FROM negocios WHERE apple_original = ?'); $q->execute([$orig]); $dueno = $q->fetch();
+  if ($negId) {
+    // Una misma suscripción de Apple no puede activar dos negocios distintos
+    if ($dueno && (int)$dueno['id'] !== (int)$negId) return [false, 'Esta suscripción de Apple ya está usada en otra cuenta de LuniCitas.'];
+    $q = $db->prepare('SELECT apple_token FROM negocios WHERE id = ?'); $q->execute([$negId]);
+    $suyo = strtolower((string)$q->fetchColumn());
+    if (!$dueno && $tok !== '' && $suyo !== '' && $tok !== $suyo) return [false, 'Esta suscripción de Apple pertenece a otra cuenta de LuniCitas.'];
+    $id = (int)$negId;
+  } else {
+    $id = $dueno ? (int)$dueno['id'] : 0;
+    if (!$id && $tok !== '') { $q = $db->prepare('SELECT id FROM negocios WHERE apple_token = ?'); $q->execute([$tok]); $id = (int)$q->fetchColumn(); }
+    if (!$id) return [true, 'Negocio no encontrado'];
+  }
+  $vence = isset($tx['expiresDate']) ? (int)($tx['expiresDate'] / 1000) : 0;
+  $revocada = !empty($tx['revocationDate']);
+  $entorno = (string)($tx['environment'] ?? '');
+  $autoRenueva = !isset($renov['autoRenewStatus']) || (int)$renov['autoRenewStatus'] === 1;
+  if (!$revocada && $vence > time()) {
+    $hasta = date('Y-m-d', $vence + 3 * 86400); // 3 días de gracia por si la renovación tarda
+    $estado = $autoRenueva ? 'activa' : 'cancelada';
+    $db->prepare("UPDATE negocios SET plan = 'pro', pagado_hasta = ?, prueba_hasta = NULL, apple_original = ?, apple_estado = ?, apple_entorno = ? WHERE id = ?")
+       ->execute([$hasta, $orig, $estado, $entorno, $id]);
+    return [true, 'Pro hasta ' . $hasta];
+  }
+  // Vencida o reembolsada: el negocio sigue en 'pro' con pagado_hasta en el pasado, que lc_plan() trata como cerrada.
+  $hasta = $revocada ? date('Y-m-d', strtotime('-1 day')) : date('Y-m-d', $vence ?: time());
+  $db->prepare('UPDATE negocios SET apple_original = ?, apple_estado = ?, apple_entorno = ? WHERE id = ?')
+     ->execute([$orig, $revocada ? 'reembolsada' : 'vencida', $entorno, $id]);
+  // Si además paga con Stripe, esa suscripción sigue mandando; si no, se cierra al vencer.
+  $db->prepare("UPDATE negocios SET pagado_hasta = ? WHERE id = ? AND plan = 'pro' AND stripe_estado NOT IN ('active','trialing','past_due')")
+     ->execute([$hasta, $id]);
+  return [true, 'Suscripción terminada'];
 }
 
 // ── Entrar con Google o Microsoft (OpenID Connect) ──────

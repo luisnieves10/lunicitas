@@ -25,7 +25,7 @@ $MC = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
 $ZONAS = ['America/Puerto_Rico','America/Santo_Domingo','America/New_York','America/Chicago','America/Denver','America/Los_Angeles',
   'America/Mexico_City','America/Guatemala','America/Panama','America/Bogota','America/Lima','America/Caracas','America/La_Paz',
   'America/Santiago','America/Argentina/Buenos_Aires','America/Sao_Paulo','Europe/Madrid','Europe/Lisbon'];
-$RESERVADOS = ['admin','api','install','index','uploads','lib','config','recordatorios','logo','assets','docs','registro','stripe','entrar','legal','terminos','privacidad','terms','privacy','inicio','manifest','sw','offline','oauth','calendario','contacto','recuperar','modulos'];
+$RESERVADOS = ['admin','api','install','index','uploads','lib','config','recordatorios','logo','assets','docs','registro','stripe','entrar','legal','terminos','privacidad','terms','privacy','inicio','manifest','sw','offline','oauth','calendario','contacto','recuperar','modulos','apple'];
 $ip = lc_ip();
 if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16));
 $super = !empty($_SESSION['super']);
@@ -101,8 +101,7 @@ $VISTAS = ['dia' => 'Día', 'semana' => 'Semana', 'mes' => 'Mes', 'reporte' => '
 $VISTAS = array_slice($VISTAS, 0, 4, true) + ['clientes' => 'Clientes', 'caja' => 'Caja'] + array_slice($VISTAS, 4, null, true);
 if ($super) $VISTAS += ['negocios' => 'Negocios', 'soporte' => 'Soporte']; else $VISTAS['ayuda'] = 'Ayuda';
 if ($cerrado) $VISTAS = ['plan' => 'Plan', 'ayuda' => 'Ayuda'];
-$IOS = lc_en_ios(); // app de iPhone: no se muestra nada de pagos
-if ($IOS) { if ($cerrado) $VISTAS['plan'] = 'Cuenta'; else unset($VISTAS['plan']); }
+$IOS = lc_en_ios(); // app de iPhone: la suscripción se compra con Apple (compras dentro de la app), nunca con Stripe
 // Mensajes sin leer (para el globito de la pestaña)
 $SIN_LEER = 0;
 if ($admin) {
@@ -189,6 +188,13 @@ if ($admin && !empty($_SESSION['empezar_pago']) && !lc_en_ios()) {
 if ($admin && $_SERVER['REQUEST_METHOD'] === 'POST') {
   if (!hash_equals($_SESSION['csrf'], (string)($_POST['csrf'] ?? ''))) ir($v, null, 'La página caducó, inténtalo otra vez.');
   $nid = $neg['id']; $id = (int)($_POST['id'] ?? 0); $a = $_POST['accion'] ?? '';
+  // Compra o restauración hecha en la app de iPhone: la app manda la transacción firmada por Apple y aquí se verifica.
+  if ($a === 'apple_compra') {
+    header('Content-Type: application/json');
+    $tx = lc_apple_jws((string)($_POST['jws'] ?? ''));
+    [$ok, $msg] = $tx ? lc_apple_aplicar($db, $tx, $nid) : [false, 'No se pudo verificar la compra con Apple.'];
+    echo json_encode(['ok' => $ok, 'msg' => $msg]); exit;
+  }
   if ($cerrado && !in_array($a, ['pagar', 'portal', 'email', 'chat_enviar', 'sugerir'], true)) ir('plan', null, 'Tu prueba gratis terminó. Añade tu tarjeta para seguir usando LuniCitas.');
   require __DIR__ . '/modulos/acciones.php';
 
@@ -488,7 +494,7 @@ function tarjeta($c, $v, $fecha) {
 
       <button class="no" name="estado" value="no_asistio">✗ No vino</button>
       <?php if ($GLOBALS['pro']): ?><button class="wa" name="accion" value="recordar" formtarget="_blank" onclick="setTimeout(()=>location.reload(),800)"><?= $c['recordado'] ? '✓ Recordado' : '🔔 Recordar por WhatsApp' ?></button>
-      <?php elseif (lc_en_ios()): ?><span class="wa">🔔 Recordar (Pro)</span><?php else: ?><a class="wa" href="?v=plan">🔔 Recordar (Pro)</a><?php endif; ?>
+      <?php else: ?><a class="wa" href="?v=plan">🔔 Recordar (Pro)</a><?php endif; ?>
       <button class="del" name="cancelar" value="1" onclick="return confirm('¿Cancelar esta cita?')">Cancelar</button>
     </form></div>
 <?php }
@@ -562,13 +568,13 @@ table.lista{width:100%;border-collapse:collapse;font-size:14px}table.lista td,ta
     <button type="button" class="instalar" data-instalar hidden style="margin-top:14px"><img src="assets/app/icono-192.png" alt=""><span><b>Instala la app en tu celular</b>Entra a tu agenda con un toque desde la pantalla de inicio.</span></button>
     <?php if (lc_registro_abierto($db) && !lc_en_ios()): ?><p style="text-align:center;margin-top:14px;font-size:14px;color:#6b6980">¿Tienes un negocio? <a href="registro.php" style="color:#7b5cff;font-weight:600">Crea tu cuenta gratis</a></p><?php endif; ?></div>
 <?php else: ?>
-  <div class="top"><img src="logo.svg?v=3" alt="lunicitas"><span class="neg"><b><?= e($neg['nombre']) ?></b> · <a href="<?= e($base . '/' . $neg['slug']) ?>" target="_blank">ver página</a><?php if (!$IOS): ?> · <a href="?v=plan" class="plan-<?= $PLAN['clave'] ?>"><?= e($PLAN_NOMBRE[$PLAN['clave']]) ?><?= $PLAN['dias'] ? ': ' . $PLAN['dias'] . ' días' : '' ?></a><?php endif; ?></span><a class="noprint" href="?salir=1" data-salir>Salir</a></div>
+  <div class="top"><img src="logo.svg?v=3" alt="lunicitas"><span class="neg"><b><?= e($neg['nombre']) ?></b> · <a href="<?= e($base . '/' . $neg['slug']) ?>" target="_blank">ver página</a> · <a href="?v=plan" class="plan-<?= $PLAN['clave'] ?>"><?= e($PLAN_NOMBRE[$PLAN['clave']]) ?><?= $PLAN['dias'] ? ': ' . $PLAN['dias'] . ' días' : '' ?></a></span><a class="noprint" href="?salir=1" data-salir>Salir</a></div>
   <div class="tabs noprint">
     <?php foreach ($VISTAS as $k => $n): ?><a class="<?= $v === $k ? 'on' : '' ?>" href="<?= e(url($k)) ?>"><?= $n ?><?php if (in_array($k, ['ayuda', 'soporte'], true) && $SIN_LEER && $v !== $k): ?> <span class="nb" aria-label="mensajes sin leer"><?= $SIN_LEER ?></span><?php endif; ?></a><?php endforeach; ?>
   </div>
   <?php if ($aviso): ?><div class="aviso noprint"><?= e($aviso) ?></div><?php endif; ?>
   <?php if ($v === 'dia'): ?><button type="button" class="instalar noprint" data-instalar hidden><img src="assets/app/icono-192.png" alt=""><span><b>Instala LuniCitas en tu celular</b>Tu agenda a un toque, como cualquier otra app. Es gratis y no ocupa espacio.</span></button><?php endif; ?>
-  <?php if ($PLAN['clave'] === 'prueba' && $v !== 'plan' && !$IOS): ?><div class="alerta noprint">⏳ Tu prueba gratis termina en <b><?= $PLAN['dias'] ?> <?= $PLAN['dias'] == 1 ? 'día' : 'días' ?></b>. Después tu cuenta se cierra y tu página deja de recibir reservas hasta que añadas tu tarjeta. <a href="?v=plan">Añadir tarjeta</a></div><?php endif; ?>
+  <?php if ($PLAN['clave'] === 'prueba' && $v !== 'plan'): ?><div class="alerta noprint">⏳ Tu prueba gratis termina en <b><?= $PLAN['dias'] ?> <?= $PLAN['dias'] == 1 ? 'día' : 'días' ?></b>. Después tu cuenta se cierra y tu página deja de recibir reservas hasta que <?= $IOS ? 'te suscribas' : 'añadas tu tarjeta' ?>. <a href="?v=plan"><?= $IOS ? 'Suscribirme' : 'Añadir tarjeta' ?></a></div><?php endif; ?>
   <?php if ($porRecordar && !($v === 'dia' && $fecha === $manana) && in_array($v, ['dia', 'semana'], true)): ?>
     <div class="alerta noprint">🔔 Mañana hay <?= $porRecordar ?> cita<?= $porRecordar > 1 ? 's' : '' ?> sin recordar. <a href="<?= e(url('dia', $manana)) ?>">Enviar recordatorios</a></div>
   <?php endif; ?>
@@ -603,7 +609,7 @@ table.lista{width:100%;border-collapse:collapse;font-size:14px}table.lista td,ta
     <p style="color:#8a88a0;font-size:13px;margin-top:10px">Toca un día para ver sus citas. Total del mes: <?= array_sum($cnt) ?> citas.</p>
 
   <?php elseif ($v === 'reporte' && !$pro): ?>
-    <div class="box vacio"><h3>📊 El análisis del mes es del plan Pro</h3><p style="margin:8px 0 14px">Gráficas de ingresos, servicios, asistencia y días más ocupados, con descarga a Excel y PDF.</p><?php if (!$IOS): ?><a class="btn" href="?v=plan">Ver planes</a><?php endif; ?></div>
+    <div class="box vacio"><h3>📊 El análisis del mes es del plan Pro</h3><p style="margin:8px 0 14px">Gráficas de ingresos, servicios, asistencia y días más ocupados, con descarga a Excel y PDF.</p><a class="btn" href="?v=plan">Ver planes</a></div>
 
   <?php elseif ($v === 'reporte'): $COL = ['#7b5cff', '#1fd1c1', '#ff7ab6', '#ffb547', '#4da3ff', '#9be15d']; $maxS = max(1, max($r['servicios'] ?: [0])); $iS = 0; ?>
     <div class="btns noprint"><a class="btn" href="<?= e(url('reporte')) ?>&export=csv">⬇ Descargar Excel</a>
@@ -758,19 +764,33 @@ table.lista{width:100%;border-collapse:collapse;font-size:14px}table.lista td,ta
 
     <?php if (!$super): ?>
     <details class="box"><summary style="cursor:pointer;font-weight:700;color:#c0392b">🗑️ Borrar mi cuenta</summary>
-      <p style="font-size:14px;color:#6b6980;margin:10px 0">Se borran para siempre tu negocio, tu página de reservas, tus citas, clientes, servicios, equipo, caja y mensajes.<?= $neg['stripe_sub'] ? ' También se cancela tu suscripción y no se te vuelve a cobrar.' : '' ?> Esto no se puede deshacer.</p>
+      <p style="font-size:14px;color:#6b6980;margin:10px 0">Se borran para siempre tu negocio, tu página de reservas, tus citas, clientes, servicios, equipo, caja y mensajes.<?= $neg['stripe_sub'] ? ' También se cancela tu suscripción de la web y no se te vuelve a cobrar.' : '' ?> Esto no se puede deshacer.</p>
+      <?php if ($neg['apple_original'] && $neg['apple_estado'] === 'activa'): ?><p class="alerta" style="font-size:14px">Tu suscripción de Apple <b>no se cancela al borrar la cuenta</b>. Cancélala primero en el iPhone: Ajustes → tu nombre → Suscripciones → LuniCitas<?php if ($IOS): ?>, o <a href="#" data-apple="gestionar">toca aquí</a><?php endif; ?>.</p><?php endif; ?>
       <form method="post" action="<?= e(url('negocio')) ?>" onsubmit="return confirm('¿Borrar tu cuenta y todos tus datos para siempre? No se puede deshacer.')"><?= $csrf ?>
         <?php if (!$sinClave): ?><label>Escribe tu contraseña para confirmar</label><input type="password" name="clave" autocomplete="current-password" required>
         <?php else: ?><label>Escribe el nombre de tu negocio (<b><?= e($neg['nombre']) ?></b>) para confirmar</label><input name="confirmar" autocomplete="off" required><?php endif; ?>
         <button class="btn rojo" name="accion" value="cuenta_borrar">Borrar mi cuenta para siempre</button></form></details>
     <?php endif; ?>
 
-  <?php elseif ($v === 'plan' && $IOS): ?>
-    <div class="box"><h3>Tu cuenta</h3><p style="font-size:14px;color:#6b6980">
-      <?php if ($PLAN['clave'] === 'cerrado'): ?><b style="color:#c0392b">Tu cuenta no está activa en este momento</b>, así que tu página no está recibiendo reservas.
-      <?php elseif ($PLAN['clave'] === 'prueba'): ?>Tu cuenta está activa. Te quedan <b><?= $PLAN['dias'] ?> <?= $PLAN['dias'] == 1 ? 'día' : 'días' ?></b> de prueba.
-      <?php else: ?>Tu cuenta está activa.<?php endif; ?></p>
-      <p style="font-size:13px;color:#8a88a0;margin-top:8px">La suscripción no se administra desde la app de iPhone.</p></div>
+  <?php elseif ($v === 'plan' && $IOS): $conStripe = $neg['stripe_sub'] && in_array($neg['stripe_estado'], ['active', 'trialing', 'past_due'], true);
+        $conApple = $neg['apple_original'] && in_array($neg['apple_estado'], ['activa', 'cancelada'], true) && $PLAN['clave'] === 'pro'; ?>
+    <div class="box"><h3>Tu plan</h3><p style="font-size:14px;color:#6b6980">
+      <?php if ($PLAN['clave'] === 'cerrado'): ?><b style="color:#c0392b">Tu cuenta está cerrada</b> y tu página no está recibiendo reservas. Suscríbete a Pro y todo vuelve a funcionar al instante, con tus citas, servicios y equipo como los dejaste.
+      <?php elseif ($PLAN['clave'] === 'prueba'): ?>Estás en la prueba gratis. Te quedan <b><?= $PLAN['dias'] ?> <?= $PLAN['dias'] == 1 ? 'día' : 'días' ?></b>. Después tu cuenta se cierra hasta que te suscribas.
+      <?php elseif ($conApple): ?>Tienes <b>LuniCitas Pro</b> con tu suscripción de Apple<?= $neg['apple_estado'] === 'cancelada' ? '. La cancelaste: sigues con Pro hasta el ' . e(date('j/n/Y', strtotime($neg['pagado_hasta'] . ' -3 days'))) . ' y no se te volverá a cobrar.' : ', que se renueva cada mes.' ?>
+      <?php elseif ($conStripe): ?>Tienes <b>LuniCitas Pro</b>. Tu suscripción se paga en lunicitas.com con tarjeta, así que se administra allí.
+      <?php else: ?>Tienes <b>LuniCitas Pro</b>.<?php endif; ?></p></div>
+    <?php if (!$conStripe): ?>
+    <div class="box" id="apple-plan"><h3>LuniCitas Pro</h3>
+      <ul style="font-size:14px;color:#5a5870;margin:6px 0 12px 18px;line-height:1.6"><li>Citas, servicios y equipo sin límite</li><li>Aviso en el iPhone con cada cita nueva</li><li>Recordatorios por WhatsApp</li><li>Análisis del mes, clientes y caja</li></ul>
+      <p style="font-size:22px;font-weight:800;margin:0 0 4px"><span data-apple-precio>$14.99</span> <span style="font-size:14px;font-weight:600;color:#6b6980">al mes</span></p>
+      <p style="font-size:13px;color:#6b6980;margin:0 0 12px" data-apple-oferta hidden></p>
+      <?php if (!$conApple): ?><button class="btn" type="button" data-apple="comprar" style="width:100%">Suscribirme</button><?php endif; ?>
+      <?php if ($conApple): ?><button class="btn gris" type="button" data-apple="gestionar" style="width:100%">Administrar o cancelar suscripción</button><?php endif; ?>
+      <button class="btn gris" type="button" data-apple="restaurar" style="width:100%;margin-top:8px">Restaurar compras</button>
+      <p data-apple-msg style="font-size:14px;margin:10px 0 0" role="status" aria-live="polite"></p>
+      <p style="font-size:12px;color:#8a88a0;margin:12px 0 0;line-height:1.5">Suscripción mensual que se renueva automáticamente. El pago se carga a tu Apple ID al confirmar la compra y se renueva cada mes, salvo que la canceles al menos 24 horas antes de que termine el periodo. Puedes administrarla o cancelarla en los ajustes de tu Apple ID. <a href="terminos" target="_blank">Términos de uso</a> · <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" target="_blank" rel="noopener">EULA</a> · <a href="privacidad" target="_blank">Privacidad</a></p></div>
+    <?php endif; ?>
 
   <?php elseif ($v === 'plan'): $precio = lc_cfg('PLAN_PRECIO', '$14.99 al mes'); $pagado = $neg['plan'] === 'pro' && $neg['stripe_sub']; ?>
     <?php if ($neg['stripe_estado'] === 'past_due'): ?><div class="alerta">⚠️ No pudimos cobrar tu último pago. Stripe lo volverá a intentar; para no perder el plan Pro, toca <b>Administrar pago</b> y actualiza tu tarjeta.</div><?php endif; ?>
@@ -873,6 +893,20 @@ $PLAN_PRECIO = '$14.99 al mes';</pre></li>
   var csrf = <?= js($_SESSION['csrf']) ?>;
   function enviar(accion, token, entorno){ var f = new FormData(); f.append('csrf', csrf); f.append('accion', accion); f.append('token', token); if (entorno) f.append('entorno', entorno);
     return fetch('admin.php', {method: 'POST', body: f, credentials: 'same-origin', keepalive: true}).catch(function(){}); }
+  // Suscripción con Apple: la app hace la compra y devuelve la transacción firmada, que el servidor verifica.
+  var msg = document.querySelector('[data-apple-msg]');
+  function decir(t, error){ if (msg) { msg.textContent = t; msg.style.color = error ? '#c0392b' : '#2e7d32'; } }
+  window.lcAppleInfo = function(i){ var p = document.querySelector('[data-apple-precio]'); if (p && i.precio) p.textContent = i.precio;
+    var o = document.querySelector('[data-apple-oferta]'); if (o && i.oferta) { o.textContent = i.oferta; o.hidden = false; } };
+  window.lcAppleCompra = function(jws, restaurada){ var f = new FormData(); f.append('csrf', csrf); f.append('accion', 'apple_compra'); f.append('jws', jws);
+    return fetch('admin.php', {method: 'POST', body: f, credentials: 'same-origin'}).then(function(r){ return r.json(); }).then(function(r){
+      if (r.ok) { decir(restaurada ? 'Compra restaurada. Actualizando…' : '¡Gracias! Tu plan Pro está activo. Actualizando…'); setTimeout(function(){ location.href = 'admin.php?v=plan'; }, 1200); }
+      else decir(r.msg || 'No se pudo activar la suscripción.', true); return !!r.ok; }).catch(function(){ decir('Sin conexión. Inténtalo otra vez.', true); return false; }); };
+  window.lcAppleMensaje = function(t, error){ decir(t, error); };
+  document.querySelectorAll('[data-apple]').forEach(function(b){ b.addEventListener('click', function(ev){ ev.preventDefault();
+    var acc = b.getAttribute('data-apple'); if (acc !== 'gestionar') decir(acc === 'comprar' ? 'Abriendo el App Store…' : 'Buscando tus compras…');
+    h.postMessage({tipo: 'apple_' + acc, token: <?= js(lc_apple_token($db, $neg)) ?>}); }); });
+  if (document.getElementById('apple-plan')) h.postMessage({tipo: 'apple_info'});
   window.lcRegistrarAvisos = function(token, entorno){ try { localStorage.setItem('lc-push', token); } catch(e) {} enviar('push_token', token, entorno); };
   h.postMessage({tipo: 'avisos'});
   var salir = document.querySelector('[data-salir]');

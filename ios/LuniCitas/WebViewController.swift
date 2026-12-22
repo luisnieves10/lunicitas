@@ -16,6 +16,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private var observacion: NSKeyValueObservation?
     private var tokenAvisos: String?
     private var pendiente: URL?
+    private let tienda = Tienda()
     private let morado = UIColor(red: 123 / 255, green: 92 / 255, blue: 1, alpha: 1)
     private let fondo = UIColor(red: 247 / 255, green: 247 / 255, blue: 251 / 255, alpha: 1)
 
@@ -68,6 +69,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             self?.barra.isHidden = w.estimatedProgress >= 1
         }
         prepararSinConexion()
+        prepararTienda()
 
         // Abre la última página usada (su agenda o la barbería donde reserva); si no, la bienvenida
         var destino = WebViewController.inicio
@@ -164,8 +166,36 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             let hoja = UIActivityViewController(activityItems: [texto], applicationActivities: nil)
             hoja.popoverPresentationController?.sourceView = view
             present(hoja, animated: true)
+        case "apple_info":
+            Task { let i = await tienda.info(); if !i.isEmpty { llamar("window.lcAppleInfo && window.lcAppleInfo(i)", ["i": i]) } }
+        case "apple_comprar":
+            let token = datos["token"] as? String ?? ""
+            Task { await tienda.comprar(token: token) }
+        case "apple_restaurar":
+            Task { await tienda.restaurar() }
+        case "apple_gestionar":
+            Task { await tienda.gestionar(desde: self) }
         default: break
         }
+    }
+
+    // MARK: Suscripción con Apple
+
+    private func prepararTienda() {
+        tienda.entregar = { [weak self] jws, restaurada in
+            guard let web = self?.web else { return false }
+            let r = try? await web.callAsyncJavaScript(
+                "return window.lcAppleCompra ? await window.lcAppleCompra(jws, restaurada) : false",
+                arguments: ["jws": jws, "restaurada": restaurada], contentWorld: .page)
+            return (r as? Bool) ?? ((r as? NSNumber)?.boolValue ?? false)
+        }
+        tienda.avisar = { [weak self] texto, error in
+            self?.llamar("window.lcAppleMensaje && window.lcAppleMensaje(t, e)", ["t": texto, "e": error])
+        }
+    }
+
+    private func llamar(_ codigo: String, _ args: [String: Any]) {
+        web?.callAsyncJavaScript(codigo, arguments: args, in: nil, in: .page, completionHandler: nil)
     }
 
     func registrarAvisos(token: String) {

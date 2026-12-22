@@ -3,3 +3,9 @@
 "reintentar" = "Tentar de novo";
 "sin_conexion_titulo" = "Sem conexão";
 "sin_conexion_texto" = "Verifique sua internet e tente de novo. Seus agendamentos estão salvos.";
+"oferta_prueba" = "Os primeiros %@ são grátis.";
+"tienda_no_disponible" = "A App Store não está disponível agora. Tente mais tarde.";
+"compra_pendiente" = "Sua compra está aguardando aprovação. Ela será ativada quando aprovada.";
+"compra_error" = "Não foi possível concluir a compra.";
+"sin_compras" = "Não encontramos uma assinatura ativa neste Apple ID.";
+"compra_no_verificada" = "A Apple não conseguiu verificar a compra.";
