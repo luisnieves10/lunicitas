@@ -1,4 +1,5 @@
 <?php
+if (strpos((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 'LuniCitasIOS/') !== false) { header('Location: app.php'); exit; } // la app de iPhone no muestra precios
 // LuniCitas — página principal. Licencia AGPL-3.0
 // Con el registro abierto (LuniCitas como servicio) presenta la app y lleva al registro.
 // Con el registro cerrado (un solo negocio) muestra directamente la página de reservas.

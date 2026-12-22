@@ -31,7 +31,25 @@ if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16));
 $super = !empty($_SESSION['super']);
 $negId = (int)($_SESSION['neg'] ?? 0);
 
-if (isset($_GET['salir'])) { session_destroy(); header('Location: admin.php'); exit; }
+// Apps de iPhone y Android: la sesión se recuerda 60 días para no tener que entrar cada vez que se abre la app
+const LC_RECORDAR_DIAS = 60;
+function recordarCookie($valor, $expira) {
+  setcookie('lc_recordar', $valor, ['expires' => $expira, 'path' => '/', 'secure' => !empty($_SERVER['HTTPS']), 'httponly' => true, 'samesite' => 'Lax']);
+}
+if (isset($_GET['salir'])) {
+  if (!empty($_COOKIE['lc_recordar'])) { $db->prepare('DELETE FROM recordar_app WHERE hash = ?')->execute([hash('sha256', (string)$_COOKIE['lc_recordar'])]); recordarCookie('', time() - 3600); }
+  session_destroy(); header('Location: admin.php'); exit;
+}
+if (!$negId && !empty($_COOKIE['lc_recordar']) && (lc_en_ios() || lc_en_app())) {
+  $q = $db->prepare('SELECT r.negocio_id FROM recordar_app r JOIN negocios n ON n.id = r.negocio_id AND n.activo = 1 WHERE r.hash = ? AND r.expira > NOW()');
+  $q->execute([hash('sha256', (string)$_COOKIE['lc_recordar'])]);
+  if ($rid = (int)$q->fetchColumn()) {
+    session_regenerate_id(true);
+    $_SESSION['super'] = false; $_SESSION['neg'] = $negId = $rid; $super = false;
+    $db->prepare('UPDATE recordar_app SET expira = ? WHERE hash = ?')->execute([date('Y-m-d H:i:s', time() + LC_RECORDAR_DIAS * 86400), hash('sha256', (string)$_COOKIE['lc_recordar'])]);
+    recordarCookie((string)$_COOKIE['lc_recordar'], time() + LC_RECORDAR_DIAS * 86400);
+  } else recordarCookie('', time() - 3600);
+}
 
 // ── Entrar ──────────────────────────────────────────────
 $error = '';
@@ -49,6 +67,11 @@ if (!$negId && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($esSuper && !lc_cfg('URL_BASE') && !lc_meta($db, 'url_base')) lc_meta_set($db, 'url_base', lc_base()); // dirección oficial para los correos
     $_SESSION['super'] = $esSuper;
     $_SESSION['neg'] = $fila ? (int)$fila['id'] : (int)$db->query('SELECT MIN(id) FROM negocios')->fetchColumn();
+    if (!$esSuper && $fila && (lc_en_ios() || lc_en_app())) {
+      $tok = bin2hex(random_bytes(32));
+      $db->prepare('INSERT INTO recordar_app (hash, negocio_id, expira) VALUES (?,?,?)')->execute([hash('sha256', $tok), (int)$fila['id'], date('Y-m-d H:i:s', time() + LC_RECORDAR_DIAS * 86400)]);
+      recordarCookie($tok, time() + LC_RECORDAR_DIAS * 86400);
+    }
     header('Location: admin.php'); exit;
   } else {
     $db->prepare('INSERT INTO intentos (ip_hash) VALUES (?)')->execute([$ip]);
@@ -78,6 +101,8 @@ $VISTAS = ['dia' => 'Día', 'semana' => 'Semana', 'mes' => 'Mes', 'reporte' => '
 $VISTAS = array_slice($VISTAS, 0, 4, true) + ['clientes' => 'Clientes', 'caja' => 'Caja'] + array_slice($VISTAS, 4, null, true);
 if ($super) $VISTAS += ['negocios' => 'Negocios', 'soporte' => 'Soporte']; else $VISTAS['ayuda'] = 'Ayuda';
 if ($cerrado) $VISTAS = ['plan' => 'Plan', 'ayuda' => 'Ayuda'];
+$IOS = lc_en_ios(); // app de iPhone: no se muestra nada de pagos
+if ($IOS) { if ($cerrado) $VISTAS['plan'] = 'Cuenta'; else unset($VISTAS['plan']); }
 // Mensajes sin leer (para el globito de la pestaña)
 $SIN_LEER = 0;
 if ($admin) {
@@ -156,7 +181,7 @@ function iniciarPago($neg, $PLAN, $volver) {
   ir('plan', null, 'No se pudo abrir el pago: ' . ($r['error']['message'] ?? 'error desconocido'));
 }
 // Recién registrado: va directo a poner la tarjeta (con sus días gratis). Si sale del pago, sigue con su prueba.
-if ($admin && !empty($_SESSION['empezar_pago'])) {
+if ($admin && !empty($_SESSION['empezar_pago']) && !lc_en_ios()) {
   unset($_SESSION['empezar_pago']);
   if (lc_stripe_activo() && $PLAN['clave'] === 'prueba' && !$neg['stripe_sub']) iniciarPago($neg, $PLAN, 'admin.php?v=negocio&sin_tarjeta=1');
 }
@@ -270,6 +295,7 @@ if ($admin && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($neg['clave_hash'] !== '' && !password_verify((string)($_POST['actual'] ?? ''), $neg['clave_hash'])) ir('negocio', null, 'La contraseña actual no es correcta.');
     if (strlen($_POST['nueva'] ?? '') < 8) ir('negocio', null, 'La contraseña nueva debe tener al menos 8 caracteres.');
     $db->prepare('UPDATE negocios SET clave_hash = ? WHERE id = ?')->execute([password_hash($_POST['nueva'], PASSWORD_DEFAULT), $nid]);
+    $db->prepare('DELETE FROM recordar_app WHERE negocio_id = ?')->execute([$nid]); // cierra las apps con sesión recordada
     ir('negocio', null, $neg['clave_hash'] === '' ? 'Contraseña creada. Ya puedes entrar también con tu usuario: ' . $neg['usuario'] : 'Contraseña cambiada.');
   }
   if ($a === 'id_quitar') {
@@ -462,7 +488,7 @@ function tarjeta($c, $v, $fecha) {
 
       <button class="no" name="estado" value="no_asistio">✗ No vino</button>
       <?php if ($GLOBALS['pro']): ?><button class="wa" name="accion" value="recordar" formtarget="_blank" onclick="setTimeout(()=>location.reload(),800)"><?= $c['recordado'] ? '✓ Recordado' : '🔔 Recordar por WhatsApp' ?></button>
-      <?php else: ?><a class="wa" href="?v=plan">🔔 Recordar (Pro)</a><?php endif; ?>
+      <?php elseif (lc_en_ios()): ?><span class="wa">🔔 Recordar (Pro)</span><?php else: ?><a class="wa" href="?v=plan">🔔 Recordar (Pro)</a><?php endif; ?>
       <button class="del" name="cancelar" value="1" onclick="return confirm('¿Cancelar esta cita?')">Cancelar</button>
     </form></div>
 <?php }
@@ -534,15 +560,15 @@ table.lista{width:100%;border-collapse:collapse;font-size:14px}table.lista td,ta
     <button class="btn" style="width:100%">Entrar</button></form>
     <p style="text-align:center;margin-top:12px;font-size:14px"><a href="recuperar.php" style="color:#5b45d6">¿Olvidaste tu contraseña?</a></p>
     <button type="button" class="instalar" data-instalar hidden style="margin-top:14px"><img src="assets/app/icono-192.png" alt=""><span><b>Instala la app en tu celular</b>Entra a tu agenda con un toque desde la pantalla de inicio.</span></button>
-    <?php if (lc_registro_abierto($db)): ?><p style="text-align:center;margin-top:14px;font-size:14px;color:#6b6980">¿Tienes un negocio? <a href="registro.php" style="color:#7b5cff;font-weight:600">Crea tu cuenta gratis</a></p><?php endif; ?></div>
+    <?php if (lc_registro_abierto($db) && !lc_en_ios()): ?><p style="text-align:center;margin-top:14px;font-size:14px;color:#6b6980">¿Tienes un negocio? <a href="registro.php" style="color:#7b5cff;font-weight:600">Crea tu cuenta gratis</a></p><?php endif; ?></div>
 <?php else: ?>
-  <div class="top"><img src="logo.svg?v=3" alt="lunicitas"><span class="neg"><b><?= e($neg['nombre']) ?></b> · <a href="<?= e($base . '/' . $neg['slug']) ?>" target="_blank">ver página</a> · <a href="?v=plan" class="plan-<?= $PLAN['clave'] ?>"><?= e($PLAN_NOMBRE[$PLAN['clave']]) ?><?= $PLAN['dias'] ? ': ' . $PLAN['dias'] . ' días' : '' ?></a></span><a class="noprint" href="?salir=1">Salir</a></div>
+  <div class="top"><img src="logo.svg?v=3" alt="lunicitas"><span class="neg"><b><?= e($neg['nombre']) ?></b> · <a href="<?= e($base . '/' . $neg['slug']) ?>" target="_blank">ver página</a> · <<?= $IOS ? 'span' : 'a href="?v=plan"' ?> class="plan-<?= $PLAN['clave'] ?>"><?= e($PLAN_NOMBRE[$PLAN['clave']]) ?><?= $PLAN['dias'] ? ': ' . $PLAN['dias'] . ' días' : '' ?></<?= $IOS ? 'span' : 'a' ?>></span><a class="noprint" href="?salir=1" data-salir>Salir</a></div>
   <div class="tabs noprint">
     <?php foreach ($VISTAS as $k => $n): ?><a class="<?= $v === $k ? 'on' : '' ?>" href="<?= e(url($k)) ?>"><?= $n ?><?php if (in_array($k, ['ayuda', 'soporte'], true) && $SIN_LEER && $v !== $k): ?> <span class="nb" aria-label="mensajes sin leer"><?= $SIN_LEER ?></span><?php endif; ?></a><?php endforeach; ?>
   </div>
   <?php if ($aviso): ?><div class="aviso noprint"><?= e($aviso) ?></div><?php endif; ?>
   <?php if ($v === 'dia'): ?><button type="button" class="instalar noprint" data-instalar hidden><img src="assets/app/icono-192.png" alt=""><span><b>Instala LuniCitas en tu celular</b>Tu agenda a un toque, como cualquier otra app. Es gratis y no ocupa espacio.</span></button><?php endif; ?>
-  <?php if ($PLAN['clave'] === 'prueba' && $v !== 'plan'): ?><div class="alerta noprint">⏳ Tu prueba gratis termina en <b><?= $PLAN['dias'] ?> <?= $PLAN['dias'] == 1 ? 'día' : 'días' ?></b>. Después tu cuenta se cierra y tu página deja de recibir reservas hasta que añadas tu tarjeta. <a href="?v=plan">Añadir tarjeta</a></div><?php endif; ?>
+  <?php if ($PLAN['clave'] === 'prueba' && $v !== 'plan' && !$IOS): ?><div class="alerta noprint">⏳ Tu prueba gratis termina en <b><?= $PLAN['dias'] ?> <?= $PLAN['dias'] == 1 ? 'día' : 'días' ?></b>. Después tu cuenta se cierra y tu página deja de recibir reservas hasta que añadas tu tarjeta. <a href="?v=plan">Añadir tarjeta</a></div><?php endif; ?>
   <?php if ($porRecordar && !($v === 'dia' && $fecha === $manana) && in_array($v, ['dia', 'semana'], true)): ?>
     <div class="alerta noprint">🔔 Mañana hay <?= $porRecordar ?> cita<?= $porRecordar > 1 ? 's' : '' ?> sin recordar. <a href="<?= e(url('dia', $manana)) ?>">Enviar recordatorios</a></div>
   <?php endif; ?>
@@ -577,7 +603,7 @@ table.lista{width:100%;border-collapse:collapse;font-size:14px}table.lista td,ta
     <p style="color:#8a88a0;font-size:13px;margin-top:10px">Toca un día para ver sus citas. Total del mes: <?= array_sum($cnt) ?> citas.</p>
 
   <?php elseif ($v === 'reporte' && !$pro): ?>
-    <div class="box vacio"><h3>📊 El análisis del mes es del plan Pro</h3><p style="margin:8px 0 14px">Gráficas de ingresos, servicios, asistencia y días más ocupados, con descarga a Excel y PDF.</p><a class="btn" href="?v=plan">Ver planes</a></div>
+    <div class="box vacio"><h3>📊 El análisis del mes es del plan Pro</h3><p style="margin:8px 0 14px">Gráficas de ingresos, servicios, asistencia y días más ocupados, con descarga a Excel y PDF.</p><?php if (!$IOS): ?><a class="btn" href="?v=plan">Ver planes</a><?php endif; ?></div>
 
   <?php elseif ($v === 'reporte'): $COL = ['#7b5cff', '#1fd1c1', '#ff7ab6', '#ffb547', '#4da3ff', '#9be15d']; $maxS = max(1, max($r['servicios'] ?: [0])); $iS = 0; ?>
     <div class="btns noprint"><a class="btn" href="<?= e(url('reporte')) ?>&export=csv">⬇ Descargar Excel</a>
@@ -730,6 +756,22 @@ table.lista{width:100%;border-collapse:collapse;font-size:14px}table.lista td,ta
           <div><label>Nueva (mínimo 8)</label><input type="password" name="nueva" minlength="8" autocomplete="new-password" required></div></div>
         <button class="btn" name="accion" value="clave"><?= $sinClave ? 'Crear contraseña' : 'Cambiar' ?></button></form></div>
 
+    <?php if (!$super): ?>
+    <details class="box"><summary style="cursor:pointer;font-weight:700;color:#c0392b">🗑️ Borrar mi cuenta</summary>
+      <p style="font-size:14px;color:#6b6980;margin:10px 0">Se borran para siempre tu negocio, tu página de reservas, tus citas, clientes, servicios, equipo, caja y mensajes.<?= $neg['stripe_sub'] ? ' También se cancela tu suscripción y no se te vuelve a cobrar.' : '' ?> Esto no se puede deshacer.</p>
+      <form method="post" action="<?= e(url('negocio')) ?>" onsubmit="return confirm('¿Borrar tu cuenta y todos tus datos para siempre? No se puede deshacer.')"><?= $csrf ?>
+        <?php if (!$sinClave): ?><label>Escribe tu contraseña para confirmar</label><input type="password" name="clave" autocomplete="current-password" required>
+        <?php else: ?><label>Escribe el nombre de tu negocio (<b><?= e($neg['nombre']) ?></b>) para confirmar</label><input name="confirmar" autocomplete="off" required><?php endif; ?>
+        <button class="btn rojo" name="accion" value="cuenta_borrar">Borrar mi cuenta para siempre</button></form></details>
+    <?php endif; ?>
+
+  <?php elseif ($v === 'plan' && $IOS): ?>
+    <div class="box"><h3>Tu cuenta</h3><p style="font-size:14px;color:#6b6980">
+      <?php if ($PLAN['clave'] === 'cerrado'): ?><b style="color:#c0392b">Tu cuenta no está activa en este momento</b>, así que tu página no está recibiendo reservas.
+      <?php elseif ($PLAN['clave'] === 'prueba'): ?>Tu cuenta está activa. Te quedan <b><?= $PLAN['dias'] ?> <?= $PLAN['dias'] == 1 ? 'día' : 'días' ?></b> de prueba.
+      <?php else: ?>Tu cuenta está activa.<?php endif; ?></p>
+      <p style="font-size:13px;color:#8a88a0;margin-top:8px">La suscripción no se administra desde la app de iPhone.</p></div>
+
   <?php elseif ($v === 'plan'): $precio = lc_cfg('PLAN_PRECIO', '$20 al mes'); $pagado = $neg['plan'] === 'pro' && $neg['stripe_sub']; ?>
     <?php if ($neg['stripe_estado'] === 'past_due'): ?><div class="alerta">⚠️ No pudimos cobrar tu último pago. Stripe lo volverá a intentar; para no perder el plan Pro, toca <b>Administrar pago</b> y actualiza tu tarjeta.</div><?php endif; ?>
     <?php if ($super && ($al = lc_meta($db, 'stripe_alerta'))): ?><div class="alerta">Stripe: <?= e($al) ?>. Respóndelo en el Dashboard de Stripe (Pagos → Disputas o Radar). <form method="post" action="<?= e(url('plan')) ?>" style="display:inline"><?= $csrf ?><button class="btn gris" name="accion" value="alerta_ok" style="padding:4px 10px;font-size:12px">Ya lo revisé</button></form></div><?php endif; ?>
@@ -786,6 +828,15 @@ $PLAN_PRECIO = '$20 al mes';</pre></li>
         <label>Secreto del webhook (whsec_…) <?= lc_cfg('STRIPE_WEBHOOK_SECRET') ? '<small>· ya guardado</small>' : '' ?><input type="password" name="stripe_whsec" autocomplete="new-password" spellcheck="false"></label>
         <label>Precio de Pro (price_…)<input name="stripe_price" value="<?= e((string)lc_cfg('STRIPE_PRICE', 'price_1UabPB0e7VTtyM3oHsI2H7S1')) ?>" spellcheck="false"></label>
         <button class="btn">Guardar y comprobar</button></form></div>
+    <details class="box" <?= lc_apns_activo() ? '' : 'open' ?>><summary style="cursor:pointer;font-weight:700">📱 Notificaciones del iPhone <?= lc_apns_activo() ? '<small style="color:#128c4a">· conectadas</small>' : '<small style="color:#b25e00">· sin conectar</small>' ?></summary>
+      <p style="font-size:14px;color:#5a5870;margin:10px 0">Con esto, la app de iPhone avisa al dueño cuando entra una cita nueva. En developer.apple.com → Certificates, IDs &amp; Profiles → Keys, crea una clave con <b>Apple Push Notifications service (APNs)</b> y descarga el archivo .p8 (solo se puede bajar una vez). Se guarda solo en tu servidor.</p>
+      <form method="post" action="<?= e(url('negocios')) ?>" autocomplete="off"><?= $csrf ?><input type="hidden" name="accion" value="apns_claves">
+        <div class="grid2"><div><label>Key ID (10 caracteres)</label><input name="apns_key_id" value="<?= e((string)lc_cfg('APNS_KEY_ID', '')) ?>" maxlength="10" spellcheck="false"></div>
+          <div><label>Team ID (10 caracteres)</label><input name="apns_team_id" value="<?= e((string)lc_cfg('APNS_TEAM_ID', '')) ?>" maxlength="10" spellcheck="false"></div></div>
+        <label>Identificador de la app</label><input name="apns_topic" value="<?= e((string)lc_cfg('APNS_TOPIC', 'com.lunicitas.app')) ?>" spellcheck="false">
+        <label>Contenido del archivo .p8 <?= lc_cfg('APNS_KEY') ? '<small>· ya guardado; déjalo vacío para no cambiarlo</small>' : '' ?></label>
+        <textarea name="apns_key" rows="4" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----" style="font-family:monospace;font-size:12px"></textarea>
+        <div class="btns"><button class="btn">Guardar</button><?php if (lc_apns_activo()): ?><button class="btn gris" name="accion" value="push_prueba" formnovalidate>Enviarme un aviso de prueba</button><?php endif; ?></div></form></details>
     <div class="box"><h3>🏪 Negocios en la plataforma</h3>
       <table class="lista"><tr><th>Negocio</th><th>Enlace</th><th>Citas</th><th>Plan</th><th></th></tr>
       <?php foreach ($lista as $n): ?>
@@ -813,4 +864,21 @@ $PLAN_PRECIO = '$20 al mes';</pre></li>
   <?php endif; ?>
 <?php endif; ?>
 <p style="text-align:center;font-size:13px;color:#6b6980;margin:20px 0" class="noprint"><a href="terminos" target="_blank" style="color:#7b5cff">Términos</a> · <a href="privacidad" target="_blank" style="color:#7b5cff">Privacidad</a></p>
-</div></body></html>
+</div>
+<?php if ($admin): ?>
+<script>
+// App de iPhone: pide permiso de avisos y registra este iPhone para recibir las citas nuevas de este negocio.
+(function(){
+  var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lunicitas; if (!h) return;
+  var csrf = <?= js($_SESSION['csrf']) ?>;
+  function enviar(accion, token, entorno){ var f = new FormData(); f.append('csrf', csrf); f.append('accion', accion); f.append('token', token); if (entorno) f.append('entorno', entorno);
+    return fetch('admin.php', {method: 'POST', body: f, credentials: 'same-origin', keepalive: true}).catch(function(){}); }
+  window.lcRegistrarAvisos = function(token, entorno){ try { localStorage.setItem('lc-push', token); } catch(e) {} enviar('push_token', token, entorno); };
+  h.postMessage({tipo: 'avisos'});
+  var salir = document.querySelector('[data-salir]');
+  if (salir) salir.addEventListener('click', function(ev){ var t = null; try { t = localStorage.getItem('lc-push'); } catch(e) {}
+    if (!t) return; ev.preventDefault(); enviar('push_quitar', t).then(function(){ location.href = salir.href; }); });
+})();
+</script>
+<?php endif; ?>
+</body></html>

@@ -1,0 +1,5 @@
+"aceptar" = "OK";
+"cancelar" = "Cancelar";
+"reintentar" = "Tentar de novo";
+"sin_conexion_titulo" = "Sem conexão";
+"sin_conexion_texto" = "Verifique sua internet e tente de novo. Seus agendamentos estão salvos.";

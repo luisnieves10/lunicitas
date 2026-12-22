@@ -29,6 +29,7 @@ form .btn{padding:12px 16px}.btn.gris{background:#efeaff;color:#5b45d6;margin-to
 </style></head>
 <body><main>
   <div class="logo"><img src="assets/app/icono-192.png" alt=""><b>LuniCitas</b></div>
+  <?php if (isset($_GET['borrada'])): ?><section role="status"><h2>✅ Tu cuenta fue borrada</h2><p>Borramos tu negocio y todos sus datos. Gracias por haber usado LuniCitas.</p></section><?php endif; ?>
 
   <section id="cli">
     <h2>📅 Reservar una cita</h2>
@@ -42,7 +43,7 @@ form .btn{padding:12px 16px}.btn.gris{background:#efeaff;color:#5b45d6;margin-to
     <h2>✂️ ¿Tienes un negocio?</h2>
     <p>Mira tu agenda, tus clientes y tu caja.</p>
     <a class="btn" href="admin.php">Entrar a mi agenda</a>
-    <a class="btn gris" href="registro.php">Crear mi cuenta</a>
+    <?php if (!lc_en_ios()): ?><a class="btn gris" href="registro.php">Crear mi cuenta</a><?php endif; ?>
   </section>
 </main>
 <script>

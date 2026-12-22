@@ -2,7 +2,7 @@
 // LuniCitas — funciones compartidas por api.php, admin.php, install.php y recordatorios.php
 // Licencia AGPL-3.0
 
-const LC_VERSION_BD = 9;
+const LC_VERSION_BD = 11;
 const LC_STRIPE_VERSION = '2026-10-28.endive'; // versión fija de la API de Stripe
 const LC_DIAS_PRUEBA = 7; // días de prueba gratis; después la cuenta se cierra hasta que pague
 const LC_TIPOS = ['barberia' => 'Barbería', 'salon' => 'Salón de belleza', 'estetica' => 'Estética / spa'];
@@ -22,6 +22,8 @@ function lc_conectar() {
   foreach ([dirname($ruta) . '/config-claves.php', __DIR__ . '/config-claves.php'] as $extra) if (is_file($extra)) { require $extra; break; }
   // Claves de Stripe guardadas desde el portal (Negocios → Conectar Stripe). Nunca van al repositorio.
   if (is_file(lc_ruta_stripe_claves($ruta))) require lc_ruta_stripe_claves($ruta);
+  // Claves de notificaciones de Apple (APNs), guardadas desde el portal (Negocios → Notificaciones del iPhone).
+  if (is_file(lc_ruta_claves('apns', $ruta))) require lc_ruta_claves('apns', $ruta);
   $GLOBALS['LC_CONFIG'] = get_defined_vars();
   $db = new PDO("mysql:host=$DB_HOST;dbname=$DB_NAME;charset=utf8mb4", $DB_USER, $DB_PASS, [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -32,6 +34,18 @@ function lc_conectar() {
   return $db;
 }
 
+function lc_ruta_claves($nombre, $ruta = null) { return dirname($ruta ?: (lc_ruta_config() ?: __FILE__)) . '/' . $nombre . '-claves.php'; }
+// Guarda claves en un archivo privado junto a config.php (permisos 600), sin pasar por Git.
+function lc_guardar_claves($nombre, array $v) {
+  $txt = "<?php\n// LuniCitas — claves privadas ($nombre), generado desde el portal. No compartir.\n";
+  foreach ($v as $k => $val) if (preg_match('/^[A-Z0-9_]+$/', $k)) $txt .= '$' . $k . ' = ' . var_export((string)$val, true) . ";\n";
+  $dest = lc_ruta_claves($nombre); $tmp = $dest . '.' . bin2hex(random_bytes(6)) . '.tmp';
+  if (@file_put_contents($tmp, $txt, LOCK_EX) === false) return false;
+  @chmod($tmp, 0600);
+  if (!@rename($tmp, $dest)) { @unlink($tmp); return false; }
+  if (function_exists('opcache_invalidate')) @opcache_invalidate($dest, true);
+  return true;
+}
 function lc_ruta_stripe_claves($ruta = null) { return dirname($ruta ?: (lc_ruta_config() ?: __FILE__)) . '/stripe-claves.php'; }
 
 // Guarda las claves de Stripe en un archivo privado del servidor (permisos 600), sin pasar por el chat ni por Git.
@@ -176,6 +190,14 @@ function lc_migrar($db) {
   // Versión 9: pase de un solo uso para volver a la app de Android después de entrar con Google o Microsoft
   $db->exec("CREATE TABLE IF NOT EXISTS app_pases (
     hash CHAR(64) PRIMARY KEY, negocio_id INT NOT NULL, expira DATETIME NOT NULL) CHARACTER SET utf8mb4");
+
+  // Versión 10: iPhones de los dueños que reciben notificaciones de citas nuevas
+  $db->exec("CREATE TABLE IF NOT EXISTS dispositivos (
+    id INT AUTO_INCREMENT PRIMARY KEY, negocio_id INT NOT NULL, token VARCHAR(200) NOT NULL UNIQUE,
+    entorno VARCHAR(10) NOT NULL DEFAULT 'produccion', creado TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY (negocio_id)) CHARACTER SET utf8mb4");
+
+  $db->exec("CREATE TABLE IF NOT EXISTS recordar_app (
+    hash CHAR(64) PRIMARY KEY, negocio_id INT NOT NULL, expira DATETIME NOT NULL, KEY (negocio_id)) CHARACTER SET utf8mb4");
 
   // Versión 7: el usuario puede ser un correo; cuentas de Google o Microsoft conectadas a cada negocio
   if ($ver >= 1 && $ver < 7) $db->exec('ALTER TABLE negocios MODIFY usuario VARCHAR(120) NOT NULL');
@@ -322,6 +344,8 @@ function lc_registro_abierto($db) { return lc_meta($db, 'registro', '1') === '1'
 
 // ¿La página se abrió dentro de la app de Android de LuniCitas?
 function lc_en_app() { return strpos((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 'LuniCitasApp/') !== false; }
+// ¿Dentro de la app de iPhone (App Store)? Ahí no se vende nada ni se crean cuentas, y se entra con usuario y contraseña.
+function lc_en_ios() { return strpos((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 'LuniCitasIOS/') !== false; }
 
 function lc_sesion() {
   if (session_status() === PHP_SESSION_ACTIVE) return;
@@ -344,6 +368,7 @@ function lc_stripe($ruta, $params = [], $metodo = 'POST', $clave = null) {
   $op = [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 25, CURLOPT_USERPWD => ($clave ?? lc_cfg('STRIPE_SECRET')) . ':',
     CURLOPT_HTTPHEADER => ['Stripe-Version: ' . LC_STRIPE_VERSION]];
   if ($metodo === 'POST') $op += [CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query($params)];
+  if ($metodo === 'DELETE') $op += [CURLOPT_CUSTOMREQUEST => 'DELETE'];
   curl_setopt_array($ch, $op);
   $r = json_decode((string)curl_exec($ch), true); curl_close($ch);
   return is_array($r) ? $r : ['error' => ['message' => 'Sin respuesta de Stripe']];
@@ -383,6 +408,7 @@ function lc_oauth_botones($para, $texto = 'Continuar con') {
     'microsoft' => '<svg viewBox="0 0 21 21" width="18" height="18" aria-hidden="true"><path fill="#f25022" d="M1 1h9v9H1z"/><path fill="#00a4ef" d="M1 11h9v9H1z"/><path fill="#7fba00" d="M11 1h9v9h-9z"/><path fill="#ffb900" d="M11 11h9v9h-9z"/></svg>',
   ];
   $html = '';
+  if (lc_en_ios()) return $html; // en la app de iPhone solo usuario y contraseña (si hubiera Google o Microsoft, Apple exige también Entrar con Apple)
   foreach (lc_oauth_activos() as $k => $p)
     $html .= '<a class="oauth" href="oauth.php?p=' . $k . '&amp;para=' . $para . '">' . $ico[$k] . '<span>' . htmlspecialchars($texto . ' ' . $p['nombre']) . '</span></a>';
   return $html;
@@ -525,4 +551,62 @@ function lc_url_publica($db = null) {
   $u = (string)lc_cfg('URL_BASE');
   if ($u === '' && $db) $u = (string)lc_meta($db, 'url_base', '');
   return rtrim($u !== '' ? $u : lc_base(), '/');
+}
+
+// ── Notificaciones del iPhone (APNs) ───────────────────
+// Se activan con $APNS_KEY_ID, $APNS_TEAM_ID, $APNS_TOPIC (identificador de la app) y $APNS_KEY (contenido del archivo .p8).
+function lc_apns_activo() { return lc_cfg('APNS_KEY_ID') && lc_cfg('APNS_TEAM_ID') && lc_cfg('APNS_TOPIC') && lc_cfg('APNS_KEY'); }
+function lc_b64url($s) { return rtrim(strtr(base64_encode($s), '+/', '-_'), '='); }
+// Token firmado (ES256) que Apple acepta durante una hora; se reutiliza 40 minutos.
+function lc_apns_jwt($db, $nuevo = false) {
+  $c = json_decode((string)lc_meta($db, 'apns_jwt', ''), true);
+  if (!$nuevo && $c && $c['kid'] === lc_cfg('APNS_KEY_ID') && time() - $c['iat'] < 2400) return $c['jwt'];
+  $iat = time();
+  $datos = lc_b64url(json_encode(['alg' => 'ES256', 'kid' => lc_cfg('APNS_KEY_ID')])) . '.' . lc_b64url(json_encode(['iss' => lc_cfg('APNS_TEAM_ID'), 'iat' => $iat]));
+  $llave = openssl_pkey_get_private((string)lc_cfg('APNS_KEY'));
+  if (!$llave || !openssl_sign($datos, $der, $llave, OPENSSL_ALGO_SHA256)) return null;
+  // openssl entrega la firma en DER; APNs la quiere como r||s de 32 bytes cada uno
+  $pos = 3; $lr = ord($der[$pos]); $r = substr($der, $pos + 1, $lr); $pos += $lr + 2; $ls = ord($der[$pos]); $s = substr($der, $pos + 1, $ls);
+  $r = str_pad(ltrim($r, "\0"), 32, "\0", STR_PAD_LEFT); $s = str_pad(ltrim($s, "\0"), 32, "\0", STR_PAD_LEFT);
+  $jwt = $datos . '.' . lc_b64url($r . $s);
+  lc_meta_set($db, 'apns_jwt', json_encode(['jwt' => $jwt, 'iat' => $iat, 'kid' => lc_cfg('APNS_KEY_ID')]));
+  return $jwt;
+}
+// Envía un aviso a todos los iPhones conectados a un negocio. Nunca lanza errores.
+function lc_push_negocio($db, $negocioId, $titulo, $cuerpo, $url = '') {
+  try {
+    if (!lc_apns_activo() || !function_exists('curl_init')) return 0;
+    $q = $db->prepare('SELECT id, token, entorno FROM dispositivos WHERE negocio_id = ?'); $q->execute([$negocioId]);
+    $dispositivos = $q->fetchAll();
+    if (!$dispositivos || !($jwt = lc_apns_jwt($db))) return 0;
+    $carga = json_encode(['aps' => ['alert' => ['title' => $titulo, 'body' => $cuerpo], 'sound' => 'default'], 'url' => $url], JSON_UNESCAPED_UNICODE);
+    $ok = 0; $ch = curl_init();
+    foreach ($dispositivos as $d) {
+      $host = $d['entorno'] === 'desarrollo' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
+      curl_setopt_array($ch, [CURLOPT_URL => $host . '/3/device/' . $d['token'], CURLOPT_POST => true, CURLOPT_POSTFIELDS => $carga,
+        CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_2_0, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8,
+        CURLOPT_HTTPHEADER => ['authorization: bearer ' . $jwt, 'apns-topic: ' . lc_cfg('APNS_TOPIC'), 'apns-push-type: alert', 'apns-priority: 10']]);
+      $resp = (string)curl_exec($ch); $codigo = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+      $razon = json_decode($resp, true)['reason'] ?? '';
+      if ($codigo === 200) $ok++;
+      elseif ($codigo === 410 || in_array($razon, ['BadDeviceToken', 'Unregistered', 'DeviceTokenNotForTopic'], true))
+        $db->prepare('DELETE FROM dispositivos WHERE id = ?')->execute([$d['id']]);
+      elseif ($razon === 'ExpiredProviderToken') lc_apns_jwt($db, true);
+      elseif ($codigo) error_log("LuniCitas APNs $codigo $razon");
+    }
+    curl_close($ch);
+    return $ok;
+  } catch (Throwable $e) { error_log('LuniCitas APNs: ' . $e->getMessage()); return 0; }
+}
+
+// ── Borrar un negocio y todos sus datos (lo pide el dueño desde el portal) ──
+function lc_borrar_negocio($db, $id) {
+  $q = $db->prepare('SELECT foto FROM negocios WHERE id = ?'); $q->execute([$id]); $fotos = [$q->fetchColumn()];
+  foreach (['servicios', 'equipo'] as $t) { $q = $db->prepare("SELECT foto FROM $t WHERE negocio_id = ?"); $q->execute([$id]); $fotos = array_merge($fotos, $q->fetchAll(PDO::FETCH_COLUMN)); }
+  $db->beginTransaction();
+  foreach (['citas', 'clientes', 'servicios', 'equipo', 'dias_libres', 'movimientos', 'cierres', 'mensajes', 'recuperar', 'app_pases', 'identidades', 'dispositivos', 'recordar_app'] as $t)
+    $db->prepare("DELETE FROM $t WHERE negocio_id = ?")->execute([$id]);
+  $db->prepare('DELETE FROM negocios WHERE id = ?')->execute([$id]);
+  $db->commit();
+  foreach ($fotos as $f) if ($f && strpos($f, 'uploads/') === 0 && is_file(__DIR__ . '/uploads/' . basename($f))) @unlink(__DIR__ . '/uploads/' . basename($f));
 }

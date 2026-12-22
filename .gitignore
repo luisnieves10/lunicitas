@@ -3,3 +3,7 @@ config-claves.php
 uploads/*
 !uploads/.htaccess
 stripe-claves.php
+
+# App de iPhone: el proyecto de Xcode se genera con XcodeGen
+ios/LuniCitas.xcodeproj/
+ios/build/

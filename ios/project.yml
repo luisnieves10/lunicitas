@@ -1,0 +1,42 @@
+# LuniCitas para iPhone — proyecto de Xcode (se genera con XcodeGen: `xcodegen generate`)
+name: LuniCitas
+options:
+  bundleIdPrefix: com.lunicitas
+  deploymentTarget:
+    iOS: "15.0"
+  developmentLanguage: es
+  knownRegions: [es, en, pt-BR, Base]
+settings:
+  base:
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+targets:
+  LuniCitas:
+    type: application
+    platform: iOS
+    sources:
+      - path: LuniCitas
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lunicitas.app
+        PRODUCT_NAME: LuniCitas
+        INFOPLIST_FILE: LuniCitas/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: LuniCitas/LuniCitas.entitlements
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_BITCODE: NO
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+schemes:
+  LuniCitas:
+    build:
+      targets:
+        LuniCitas: all
+    run:
+      config: Debug
+    archive:
+      config: Release

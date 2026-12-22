@@ -116,6 +116,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       if ($cli['club']) { $p = lc_promos($neg); $clubInfo = ['codigo' => $cli['codigo'], 'enlace' => lc_base() . '/' . $neg['slug'] . '?ref=' . $cli['codigo'], 'meta' => (int)$p['ref_meta'], 'pct' => (float)$p['ref_pct']]; }
     }
   } catch (Exception $e) { error_log('LuniCitas cliente: ' . $e->getMessage()); }
+  // Aviso al iPhone del dueño, después de responder al cliente para no hacerlo esperar
+  $aviso = ['Nueva cita: ' . $nombre, $s['nombre'] . ' con ' . $equipo[$elegido] . ' · ' . date('j/n', strtotime($fecha)) . ' a las ' . lc_hhmm($hora),
+            'admin.php?v=dia&fecha=' . $fecha];
+  register_shutdown_function(function () use ($db, $neg, $aviso) {
+    if (function_exists('fastcgi_finish_request')) fastcgi_finish_request(); elseif (function_exists('litespeed_finish_request')) litespeed_finish_request();
+    lc_push_negocio($db, $neg['id'], $aviso[0], $aviso[1], $aviso[2]);
+  });
   responder(201, ['ok' => true, 'con' => $equipo[$elegido], 'club' => $clubInfo,
     'cal' => lc_cal_cita($db, $neg, $s['nombre'], $equipo[$elegido], $fecha, lc_hhmm($hora), (int)$s['duracion'])]);
 }

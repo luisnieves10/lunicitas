@@ -69,6 +69,49 @@ if ($a === 'sop_visitante' && $super) { // respuesta por correo a un mensaje del
 }
 if ($a === 'sop_leido' && $super) { $db->prepare("UPDATE mensajes SET leido = 1 WHERE id = ? AND negocio_id IS NULL")->execute([$id]); ir('soporte'); }
 
+// ── Notificaciones del iPhone: la app registra o quita su dispositivo ──
+if ($a === 'push_token' || $a === 'push_quitar') {
+  $tok = strtolower(preg_replace('/[^0-9a-fA-F]/', '', (string)($_POST['token'] ?? '')));
+  if (strlen($tok) >= 32 && strlen($tok) <= 200) {
+    if ($a === 'push_token') {
+      $ent = ($_POST['entorno'] ?? '') === 'desarrollo' ? 'desarrollo' : 'produccion';
+      $db->prepare('INSERT INTO dispositivos (negocio_id, token, entorno) VALUES (?,?,?) ON DUPLICATE KEY UPDATE negocio_id = VALUES(negocio_id), entorno = VALUES(entorno)')
+         ->execute([$nid, $tok, $ent]);
+    } else $db->prepare('DELETE FROM dispositivos WHERE token = ?')->execute([$tok]);
+  }
+  http_response_code(204); exit;
+}
+if ($a === 'apns_claves' && $super) {
+  $kid = strtoupper(trim((string)($_POST['apns_key_id'] ?? ''))); $team = strtoupper(trim((string)($_POST['apns_team_id'] ?? '')));
+  $topic = trim((string)($_POST['apns_topic'] ?? '')); $p8 = trim((string)($_POST['apns_key'] ?? '')) ?: (string)lc_cfg('APNS_KEY');
+  if (!preg_match('/^[A-Z0-9]{10}$/', $kid) || !preg_match('/^[A-Z0-9]{10}$/', $team)) ir('negocios', null, 'El Key ID y el Team ID tienen 10 letras o números.');
+  if (!preg_match('/^[A-Za-z0-9.-]{3,155}$/', $topic)) ir('negocios', null, 'Escribe el identificador de la app (por ejemplo com.lunicitas.app).');
+  if (!@openssl_pkey_get_private($p8)) ir('negocios', null, 'La clave .p8 no es válida. Pega el archivo completo, desde -----BEGIN PRIVATE KEY-----.');
+  $ok = lc_guardar_claves('apns', ['APNS_KEY_ID' => $kid, 'APNS_TEAM_ID' => $team, 'APNS_TOPIC' => $topic, 'APNS_KEY' => $p8]);
+  lc_meta_set($db, 'apns_jwt', '');
+  ir('negocios', null, $ok ? '✅ Notificaciones del iPhone conectadas.' : 'No se pudo escribir el archivo de claves en el servidor.');
+}
+if ($a === 'push_prueba' && $super) {
+  $n = lc_push_negocio($db, $nid, 'Prueba de LuniCitas', 'Si ves esto, las notificaciones funcionan.', 'admin.php?v=dia');
+  ir('negocios', null, $n ? "Aviso de prueba enviado a $n iPhone(s)." : 'No se envió ningún aviso. Abre la app en tu iPhone, entra y acepta las notificaciones.');
+}
+
+// ── Borrar la cuenta del negocio y todos sus datos (Apple lo exige y es buena práctica) ──
+if ($a === 'cuenta_borrar' && !$super) {
+  $conClave = $neg['clave_hash'] !== '' && !empty($neg['usuario']);
+  $ok = $conClave ? password_verify((string)($_POST['clave'] ?? ''), $neg['clave_hash'])
+                  : mb_strtolower(trim((string)($_POST['confirmar'] ?? ''))) === mb_strtolower(trim($neg['nombre']));
+  if (!$ok) ir('negocio', null, $conClave ? 'La contraseña no es correcta. No se borró nada.' : 'El nombre no coincide. No se borró nada.');
+  if ($neg['stripe_sub'] && lc_stripe_activo()) {
+    $r = lc_stripe('subscriptions/' . rawurlencode($neg['stripe_sub']), [], 'DELETE');
+    if (!empty($r['error']) && ($r['error']['code'] ?? '') !== 'resource_missing')
+      ir('negocio', null, 'No pudimos cancelar tu suscripción en Stripe, así que no se borró nada. Escríbenos en Ayuda y lo hacemos por ti.');
+  }
+  lc_borrar_negocio($db, $nid);
+  $_SESSION = []; session_destroy();
+  header('Location: app.php?borrada=1'); exit;
+}
+
 // ── Apartar una cita desde el portal (cliente de la lista o persona sin inscribir) ──
 if ($a === 'cita_nueva') {
   $volver = function ($msg, $f = null) use ($fecha) { $_SESSION['nueva_cita'] = $_POST; ir('dia', $f ?? $fecha, $msg); };

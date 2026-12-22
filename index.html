@@ -157,7 +157,7 @@ if(err){$('fallo').classList.remove('hide');setL(L);return}
 let n=D.negocio;try{let r=JSON.parse(localStorage.getItem('lc-negocios')||'[]').filter(x=>x.s!==n.slug);r.unshift({s:n.slug,n:n.nombre});localStorage.setItem('lc-negocios',JSON.stringify(r.slice(0,6)))}catch(e){}$('nom').textContent=n.nombre;$('ico').textContent=(n.foto||HERO[n.tipo])?'':(ICO[n.tipo]||'');$('addr').textContent=n.direccion?'📍 '+n.direccion:'';$('desc').textContent=n.descripcion;
 let img=n.foto||HERO[n.tipo];if(img)$('hero').style.backgroundImage=`url("${encodeURI(img)}")`;
 if(n.telefono)$('tel').href='tel:'+n.telefono.replace(/[^0-9+]/g,'');
-if(D.registro)$('pie').classList.remove('hide');
+if(D.registro&&!/LuniCitasIOS\//.test(navigator.userAgent))$('pie').classList.remove('hide');
 if(D.suspendido){$('b0').classList.add('hide');$('pausa').classList.remove('hide')}
 if(D.club){$('clubBox').classList.remove('hide');clubTexto();if(D.club.ref&&D.club.bienvenida>0){$('bienv').classList.remove('hide')}}
 $('s0').classList.remove('hide');setL(L)}

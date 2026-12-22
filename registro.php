@@ -6,6 +6,15 @@ header('X-Content-Type-Options: nosniff');
 function e($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 
 $db = lc_conectar();
+if (lc_en_ios()) { // la app de iPhone no crea cuentas
+  header('Content-Type: text/html; charset=utf-8');
+  echo '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LuniCitas</title>'
+     . '<style>body{font-family:system-ui,sans-serif;background:#f7f7fb;color:#1d1b2e;margin:0}main{max-width:420px;margin:0 auto;padding:40px 20px;text-align:center}'
+     . 'a{display:block;background:#7b5cff;color:#fff;border-radius:14px;padding:14px;text-decoration:none;font-weight:600;margin-top:18px}</style></head><body><main>'
+     . '<h1 style="font-size:22px">Crear una cuenta no está disponible en esta app</h1><p style="color:#5e5c73">Si ya tienes una cuenta de negocio, entra con tu usuario y contraseña.</p>'
+     . '<a href="admin.php">Entrar a mi agenda</a><a href="app.php" style="background:#efeaff;color:#5b45d6">Volver</a></main></body></html>';
+  exit;
+}
 if (!$db) { header('Location: install.php'); exit; }
 lc_sesion();
 if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16));

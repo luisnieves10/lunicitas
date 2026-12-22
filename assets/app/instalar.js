@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   var ua = navigator.userAgent;
-  var enApp = /LuniCitasApp\//.test(ua);
+  var enApp = /LuniCitas(App|IOS)\//.test(ua);
   if ('serviceWorker' in navigator && !enApp) navigator.serviceWorker.register('sw.js').catch(function () {});
   var instalada = enApp || window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   var botones = function () { return document.querySelectorAll('[data-instalar]'); };

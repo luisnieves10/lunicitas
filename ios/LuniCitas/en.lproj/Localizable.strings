@@ -1,0 +1,5 @@
+"aceptar" = "OK";
+"cancelar" = "Cancel";
+"reintentar" = "Try again";
+"sin_conexion_titulo" = "No connection";
+"sin_conexion_texto" = "Check your internet connection and try again. Your appointments are saved.";
