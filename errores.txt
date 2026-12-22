@@ -1,0 +1,41 @@
+/Users/runner/work/lunicitas/lunicitas/ios/LuniCitas.xcodeproj: error: LuniCitas has conflicting provisioning settings. LuniCitas is automatically signed for development, but a conflicting code signing identity Apple Distribution has been manually specified. Set the code signing identity value to "Apple Development" in the build settings editor, or switch to manual signing in the Signing & Capabilities editor. (in target 'LuniCitas' from project 'LuniCitas')
+
+note: Using codesigning identity override: Apple Distribution
+ComputePackagePrebuildTargetDependencyGraph
+
+Prepare packages
+
+CreateBuildRequest
+
+SendProjectDescription
+
+CreateBuildOperation
+
+ComputeTargetDependencyGraph
+note: Building targets in dependency order
+note: Target dependency graph (1 target)
+    Target 'LuniCitas' in project 'LuniCitas' (no dependencies)
+
+GatherProvisioningInputs
+
+CreateBuildDescription
+
+ExecuteExternalTool /Applications/Xcode_26.3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -v -E -dM -isysroot /Applications/Xcode_26.3.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.2.sdk -x c -c /dev/null
+
+ExecuteExternalTool /Applications/Xcode_26.3.app/Contents/Developer/usr/bin/actool --print-asset-tag-combinations --output-format xml1 /Users/runner/work/lunicitas/lunicitas/ios/LuniCitas/Assets.xcassets
+
+ExecuteExternalTool /Applications/Xcode_26.3.app/Contents/Developer/usr/bin/actool --version --output-format xml1
+
+ExecuteExternalTool /Applications/Xcode_26.3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc --version
+
+ExecuteExternalTool /Applications/Xcode_26.3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
+
+Build description signature: 2146ce3a2cd9e8bdbe66fc2e6410470d
+Build description path: /Users/runner/Library/Developer/Xcode/DerivedData/LuniCitas-agevntktvkxnkxdvwsyyoncfssqo/Build/Intermediates.noindex/ArchiveIntermediates/LuniCitas/IntermediateBuildFilesPath/XCBuildData/2146ce3a2cd9e8bdbe66fc2e6410470d.xcbuilddata
+/Users/runner/work/lunicitas/lunicitas/ios/LuniCitas.xcodeproj: error: LuniCitas has conflicting provisioning settings. LuniCitas is automatically signed for development, but a conflicting code signing identity Apple Distribution has been manually specified. Set the code signing identity value to "Apple Development" in the build settings editor, or switch to manual signing in the Signing & Capabilities editor. (in target 'LuniCitas' from project 'LuniCitas')
+** ARCHIVE FAILED **
+
+
+The following build commands failed:
+	Archiving project LuniCitas with scheme LuniCitas
+(1 failure)
