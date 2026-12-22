@@ -36,15 +36,15 @@ jobs:
           xcodebuild -project LuniCitas.xcodeproj -scheme LuniCitas -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/LuniCitas.xcarchive" archive \
             DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Distribution" CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" | tail -n 60
-          exit ${PIPESTATUS[0]}
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" > "$RUNNER_TEMP/log.txt" 2>&1 || { grep -E "error|warning: .*(sign|profile|certificate)" "$RUNNER_TEMP/log.txt" | head -40; tail -n 20 "$RUNNER_TEMP/log.txt"; exit 1; }
+          tail -n 15 "$RUNNER_TEMP/log.txt"
       - name: Subir a App Store Connect
         run: |
           cd ios
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/LuniCitas.xcarchive" -exportOptionsPlist ExportOptions.plist \
             -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" | tail -n 60
-          exit ${PIPESTATUS[0]}
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" > "$RUNNER_TEMP/log.txt" 2>&1 || { grep -E "error|warning: .*(sign|profile|certificate)" "$RUNNER_TEMP/log.txt" | head -40; tail -n 20 "$RUNNER_TEMP/log.txt"; exit 1; }
+          tail -n 15 "$RUNNER_TEMP/log.txt"
       - name: Borrar la clave
         if: always()
         run: rm -rf "$RUNNER_TEMP/claves"
