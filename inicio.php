@@ -11,7 +11,7 @@ $db = lc_conectar();
 if (!$db) { header('Location: install.php'); exit; }
 if (!lc_registro_abierto($db)) { header('Content-Type: text/html; charset=utf-8'); readfile(__DIR__ . '/index.html'); exit; }
 
-$precio = lc_cfg('PLAN_PRECIO', '$20 al mes');
+$precio = lc_cfg('PLAN_PRECIO', '$14.99 al mes');
 $dias = LC_DIAS_PRUEBA;
 $demo = lc_negocio($db, '');
 $demoUrl = $demo ? $demo['slug'] : '';

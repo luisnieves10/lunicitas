@@ -129,7 +129,7 @@ input:focus,select:focus{border-color:#7b5cff;outline:none}
       <li>✅ <b><?= LC_DIAS_PRUEBA ?> días gratis</b> con todo incluido. Pones tu tarjeta al empezar y <b>no se cobra nada hasta el día <?= LC_DIAS_PRUEBA ?></b></li>
       <li>✅ Tu propio enlace para Instagram y WhatsApp</li>
       <li>✅ Recordatorios por WhatsApp para que no falten</li>
-      <li>✅ Después, <?= e(lc_cfg('PLAN_PRECIO', '$20 al mes')) ?>. Cancela antes de que termine la prueba en Plan y <b>no pagas nada</b></li>
+      <li>✅ Después, <?= e(lc_cfg('PLAN_PRECIO', '$14.99 al mes')) ?>. Cancela antes de que termine la prueba en Plan y <b>no pagas nada</b></li>
     </ul>
   </div>
   <div class="box">

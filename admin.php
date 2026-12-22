@@ -772,7 +772,7 @@ table.lista{width:100%;border-collapse:collapse;font-size:14px}table.lista td,ta
       <?php else: ?>Tu cuenta está activa.<?php endif; ?></p>
       <p style="font-size:13px;color:#8a88a0;margin-top:8px">La suscripción no se administra desde la app de iPhone.</p></div>
 
-  <?php elseif ($v === 'plan'): $precio = lc_cfg('PLAN_PRECIO', '$20 al mes'); $pagado = $neg['plan'] === 'pro' && $neg['stripe_sub']; ?>
+  <?php elseif ($v === 'plan'): $precio = lc_cfg('PLAN_PRECIO', '$14.99 al mes'); $pagado = $neg['plan'] === 'pro' && $neg['stripe_sub']; ?>
     <?php if ($neg['stripe_estado'] === 'past_due'): ?><div class="alerta">⚠️ No pudimos cobrar tu último pago. Stripe lo volverá a intentar; para no perder el plan Pro, toca <b>Administrar pago</b> y actualiza tu tarjeta.</div><?php endif; ?>
     <?php if ($super && ($al = lc_meta($db, 'stripe_alerta'))): ?><div class="alerta">Stripe: <?= e($al) ?>. Respóndelo en el Dashboard de Stripe (Pagos → Disputas o Radar). <form method="post" action="<?= e(url('plan')) ?>" style="display:inline"><?= $csrf ?><button class="btn gris" name="accion" value="alerta_ok" style="padding:4px 10px;font-size:12px">Ya lo revisé</button></form></div><?php endif; ?>
     <?php if (($_GET['pago'] ?? '') === 'ok'): ?><div class="aviso">¡Gracias! Stripe está confirmando tu pago. En unos segundos tu plan aparecerá como Pro; si no, recarga esta página.</div><?php endif; ?>
@@ -810,7 +810,7 @@ table.lista{width:100%;border-collapse:collapse;font-size:14px}table.lista td,ta
         <li>Añade a <b>config.php</b> (fuera de public_html):<pre style="background:#1d1b2e;color:#e5e5f0;padding:10px;border-radius:10px;font-size:12px;overflow:auto;margin-top:6px">$STRIPE_SECRET = 'rk_test_…';
 $STRIPE_PRICE = 'price_…';
 $STRIPE_WEBHOOK_SECRET = 'whsec_…';
-$PLAN_PRECIO = '$20 al mes';</pre></li>
+$PLAN_PRECIO = '$14.99 al mes';</pre></li>
         <li>Prueba con la tarjeta de prueba de Stripe y, cuando todo funcione, crea la misma clave restringida en modo real (<code>rk_live_…</code>) y un webhook real con su propio secreto.</li>
       </ol></div>
     <?php endif; ?>

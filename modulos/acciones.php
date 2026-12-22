@@ -33,7 +33,7 @@ if ($a === 'stripe_claves' && $super) {
   $prueba = lc_stripe('prices/' . rawurlencode($pr), [], 'GET', $sec);
   if (!empty($prueba['error'])) ir('negocios', null, 'Stripe rechazó la clave o el precio: ' . mb_substr((string)($prueba['error']['message'] ?? ''), 0, 160));
   $ok = lc_guardar_stripe_claves(['STRIPE_SECRET' => $sec, 'STRIPE_PRICE' => $pr, 'STRIPE_WEBHOOK_SECRET' => $wh,
-    'PLAN_PRECIO' => '$' . rtrim(rtrim(number_format(($prueba['unit_amount'] ?? 2000) / 100, 2), '0'), '.') . ' al mes']);
+    'PLAN_PRECIO' => '$' . rtrim(rtrim(number_format(($prueba['unit_amount'] ?? 1499) / 100, 2), '0'), '.') . ' al mes']);
   ir('negocios', null, $ok ? '✅ Claves de Stripe guardadas en el servidor.' : 'No se pudo escribir el archivo de claves en el servidor.');
 }
 

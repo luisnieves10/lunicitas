@@ -10,7 +10,7 @@ function e($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 lc_conectar(); // carga config.php si existe
 $QUIEN = lc_cfg('LEGAL_NOMBRE', 'Edukatenow Technology Center');
 $LUGAR = lc_cfg('LEGAL_LUGAR', 'Puerto Rico');
-$PRECIO = lc_cfg('PLAN_PRECIO', '$20 al mes');
+$PRECIO = lc_cfg('PLAN_PRECIO', '$14.99 al mes');
 $VIGENTE = '11 de noviembre de 2026';
 $DIAS = LC_DIAS_PRUEBA;
 $p = ($_GET['p'] ?? '') === 'privacidad' ? 'privacidad' : 'terminos';
