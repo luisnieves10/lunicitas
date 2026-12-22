@@ -5,7 +5,7 @@ on:
     branches: [testflight]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   subir:
     runs-on: macos-15
@@ -45,6 +45,14 @@ jobs:
             -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
             -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" > "$RUNNER_TEMP/log.txt" 2>&1 || { grep -E "error|warning: .*(sign|profile|certificate)" "$RUNNER_TEMP/log.txt" | head -40; tail -n 20 "$RUNNER_TEMP/log.txt"; exit 1; }
           tail -n 15 "$RUNNER_TEMP/log.txt"
+      - name: Guardar el registro de errores en la rama "registros"
+        if: failure()
+        run: |
+          mkdir -p /tmp/reg && cd /tmp/reg && git init -q && git checkout -q -b registros
+          grep -E "error|warning: .*(sign|profile|certificate)" "$RUNNER_TEMP/log.txt" | head -60 > errores.txt || true
+          tail -n 40 "$RUNNER_TEMP/log.txt" >> errores.txt || true
+          git add errores.txt && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Errores de ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" registros
       - name: Borrar la clave
         if: always()
         run: rm -rf "$RUNNER_TEMP/claves"
