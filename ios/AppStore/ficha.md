@@ -127,4 +127,6 @@ LuniCitas is a booking tool for barbershops and salons. Business owners create t
 
 ## Distribución por países (importante para la privacidad)
 
+DECISIÓN (21 dic 2026): publicar en todos los países EXCEPTO los 27 de la Unión Europea.
+
 Si la app se publica en la Unión Europea, Apple exige declarar el estatus de comerciante ("trader") y MUESTRA en la tienda la dirección, el teléfono y el correo del vendedor. Como la cuenta es Individual, serían tus datos personales. Recomendación: al principio, publicar en todos los países MENOS los de la Unión Europea.
