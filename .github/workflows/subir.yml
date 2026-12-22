@@ -1,4 +1,5 @@
 # Sube LuniCitas a TestFlight cada vez que se empuja la rama "testflight".
+# Firma manual: el certificado de distribución y el perfil App Store se crean con la API de App Store Connect.
 name: Subir a TestFlight
 on:
   push:
@@ -6,6 +7,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency: { group: firma-apple, cancel-in-progress: false }
 jobs:
   subir:
     runs-on: macos-15
@@ -14,45 +16,73 @@ jobs:
       TEAM: ${{ secrets.APPLE_TEAM_ID }}
       KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+      BUNDLE: com.lunicitas.app
+      PERFIL: CI LuniCitas App Store
+      PROYECTO: LuniCitas
     steps:
       - uses: actions/checkout@v4
       - name: Comprobar los secretos
-        run: |
-          for v in TEAM KEY_ID ISSUER; do [ -n "${!v}" ] || { echo "Falta el secreto $v"; exit 1; }; done
+        run: for v in TEAM KEY_ID ISSUER; do [ -n "${!v}" ] || { echo "Falta el secreto $v"; exit 1; }; done
       - name: Usar el Xcode más nuevo
-        run: |
-          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); sudo xcode-select -s "$X"; xcodebuild -version
+        run: X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); sudo xcode-select -s "$X"; xcodebuild -version
       - name: Clave de App Store Connect
         env:
           P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          mkdir -p "$RUNNER_TEMP/claves"; printf '%s\n' "$P8" > "$RUNNER_TEMP/claves/AuthKey.p8"
+          mkdir -p "$RUNNER_TEMP/claves"; printf '%s\n' "$P8" > "$RUNNER_TEMP/claves/AuthKey.p8"; chmod 600 "$RUNNER_TEMP/claves/AuthKey.p8"
           echo "KEY_PATH=$RUNNER_TEMP/claves/AuthKey.p8" >> "$GITHUB_ENV"
+      - name: Certificado y perfil de distribución
+        run: |
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography || python3 -m pip install --quiet pyjwt cryptography
+          python3 ci/firma.py "$BUNDLE" "$PERFIL" "$RUNNER_TEMP/claves" 2>&1 | tee "$RUNNER_TEMP/log.txt"
+          KC="$RUNNER_TEMP/firma.keychain-db"; KP=$(openssl rand -hex 16)
+          security create-keychain -p "$KP" "$KC"; security set-keychain-settings -lut 3600 "$KC"; security unlock-keychain -p "$KP" "$KC"
+          security import "$RUNNER_TEMP/claves/firma.p12" -k "$KC" -P "$(cat "$RUNNER_TEMP/claves/clave.txt")" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -k "$KP" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          cp "$RUNNER_TEMP/claves/perfil.mobileprovision" ~/Library/MobileDevice/Provisioning\ Profiles/"$(cat "$RUNNER_TEMP/claves/uuid.txt")".mobileprovision
+          security find-identity -v -p codesigning "$KC"
       - name: Generar el proyecto
-        run: brew install xcodegen && cd ios && xcodegen generate && sed -i '' "s/EQUIPO/$TEAM/" ExportOptions.plist
+        run: brew install xcodegen && cd ios && xcodegen generate
       - name: Archivar y firmar
         run: |
           cd ios
-          xcodebuild -project LuniCitas.xcodeproj -scheme LuniCitas -configuration Release -sdk iphoneos \
-            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/LuniCitas.xcarchive" archive \
-            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Distribution" CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" > "$RUNNER_TEMP/log.txt" 2>&1 || { grep -E "error|warning: .*(sign|profile|certificate)" "$RUNNER_TEMP/log.txt" | head -40; tail -n 20 "$RUNNER_TEMP/log.txt"; exit 1; }
-          tail -n 15 "$RUNNER_TEMP/log.txt"
+          xcodebuild -project "$PROYECTO.xcodeproj" -scheme "$PROYECTO" -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" archive \
+            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PERFIL" CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            > "$RUNNER_TEMP/log.txt" 2>&1 || { grep -E "error" "$RUNNER_TEMP/log.txt" | head -40; exit 1; }
+          tail -n 5 "$RUNNER_TEMP/log.txt"
       - name: Subir a App Store Connect
         run: |
-          cd ios
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/LuniCitas.xcarchive" -exportOptionsPlist ExportOptions.plist \
-            -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" > "$RUNNER_TEMP/log.txt" 2>&1 || { grep -E "error|warning: .*(sign|profile|certificate)" "$RUNNER_TEMP/log.txt" | head -40; tail -n 20 "$RUNNER_TEMP/log.txt"; exit 1; }
-          tail -n 15 "$RUNNER_TEMP/log.txt"
+          cat > "$RUNNER_TEMP/export.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>provisioningProfiles</key><dict><key>$BUNDLE</key><string>$PERFIL</string></dict>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
+            > "$RUNNER_TEMP/log.txt" 2>&1 || { grep -E "error" "$RUNNER_TEMP/log.txt" | head -40; exit 1; }
+          tail -n 10 "$RUNNER_TEMP/log.txt"
       - name: Guardar el registro de errores en la rama "registros"
         if: failure()
         run: |
           mkdir -p /tmp/reg && cd /tmp/reg && git init -q && git checkout -q -b registros
-          grep -E "error|warning: .*(sign|profile|certificate)" "$RUNNER_TEMP/log.txt" | head -60 > errores.txt || true
-          tail -n 40 "$RUNNER_TEMP/log.txt" >> errores.txt || true
+          { grep -E "error|Error de Apple" "$RUNNER_TEMP/log.txt" | head -60; tail -n 40 "$RUNNER_TEMP/log.txt"; } > errores.txt 2>/dev/null || echo "sin log de xcodebuild" > errores.txt
           git add errores.txt && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Errores de ${GITHUB_SHA::7}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" registros
-      - name: Borrar la clave
+      - name: Borrar claves y llavero
         if: always()
-        run: rm -rf "$RUNNER_TEMP/claves"
+        run: |
+          security delete-keychain "$RUNNER_TEMP/firma.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/claves" ~/Library/MobileDevice/Provisioning\ Profiles/*.mobileprovision
