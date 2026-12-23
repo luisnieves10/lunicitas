@@ -22,7 +22,7 @@ jobs:
           UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 LuniCitasIOS/1"
           pags = [("1-agenda-dia", "admin.php?v=dia&fecha=2026-12-23"), ("2-semana", "admin.php?v=semana&fecha=2026-12-23"),
                   ("3-mes", "admin.php?v=mes&fecha=2026-12-23"), ("4-analisis", "admin.php?v=reporte&fecha=2026-12-23"),
-                  ("5-servicios", "admin.php?v=servicios"), ("6-enlace", "admin.php?v=negocio")]
+                  ("5-servicios", "admin.php?v=servicios"), ("6-enlace", "admin.php?v=negocio"), ("8-suscripcion", "admin.php?v=plan")]
           # En la app de iPhone no se muestra nada del plan ni de pagos.
           CSS = ".top [class^=plan-]{display:none!important} [data-instalar]{display:none!important}"
           os.makedirs("tienda", exist_ok=True)
