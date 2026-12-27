@@ -67,6 +67,9 @@ jobs:
             <key>uploadSymbols</key><true/>
           </dict></plist>
           EOF
+          # Quitar el certificado temporal del llavero para que la app final la firme Apple en la nube.
+          # Así revocar el temporal al final no invalida el build en TestFlight.
+          security delete-keychain "$RUNNER_TEMP/firma.keychain-db" 2>/dev/null || true
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
             -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
             -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
