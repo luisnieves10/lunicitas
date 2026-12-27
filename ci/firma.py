@@ -12,8 +12,10 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
 
 API = "https://api.appstoreconnect.apple.com/v1"
-bundle, perfil_nombre, salida = sys.argv[1], sys.argv[2], sys.argv[3]
-os.makedirs(salida, exist_ok=True)
+REVOCAR = len(sys.argv) == 3 and sys.argv[1] == "--revocar"
+if not REVOCAR:
+    bundle, perfil_nombre, salida = sys.argv[1], sys.argv[2], sys.argv[3]
+    os.makedirs(salida, exist_ok=True)
 llave = open(os.environ["KEY_PATH"]).read()
 
 def token():
@@ -33,6 +35,11 @@ def api(metodo, ruta, cuerpo=None, tolera=False):
         if tolera:
             return {"error": e.code, "texto": texto}
         print("Error de Apple", metodo, ruta, e.code, texto); sys.exit(1)
+
+if REVOCAR:
+    # El certificado temporal solo firmó el archivo intermedio; la app subida la firma Apple en la nube.
+    r = api("DELETE", "/certificates/" + sys.argv[2], tolera=True)
+    print("Certificado temporal revocado", sys.argv[2], r.get("error", "ok")); sys.exit(0)
 
 # 1. Ya no se revocan certificados en cada corrida: revocar uno hace que caduquen en TestFlight
 #    todos los builds firmados con él (de esta app y de las otras apps de la cuenta).
@@ -82,3 +89,4 @@ p12 = pkcs12.serialize_key_and_certificates(b"CI Luni", priv, x509.load_der_x509
 open(os.path.join(salida, "firma.p12"), "wb").write(p12)
 open(os.path.join(salida, "clave.txt"), "w").write(clave)
 open(os.path.join(salida, "uuid.txt"), "w").write(prof["attributes"]["uuid"])
+open(os.path.join(salida, "cert_id.txt"), "w").write(cert["id"])

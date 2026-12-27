@@ -62,15 +62,13 @@ jobs:
           <plist version="1.0"><dict>
             <key>method</key><string>app-store-connect</string>
             <key>destination</key><string>upload</string>
-            <key>signingStyle</key><string>manual</string>
-            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>signingStyle</key><string>automatic</string>
             <key>teamID</key><string>$TEAM</string>
-            <key>provisioningProfiles</key><dict><key>$BUNDLE</key><string>$PERFIL</string></dict>
             <key>uploadSymbols</key><true/>
           </dict></plist>
           EOF
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
-            -exportPath "$RUNNER_TEMP/export" \
+            -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
             -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
             > "$RUNNER_TEMP/log.txt" 2>&1 || { grep -E "error" "$RUNNER_TEMP/log.txt" | head -40; exit 1; }
           tail -n 10 "$RUNNER_TEMP/log.txt"
@@ -84,5 +82,7 @@ jobs:
       - name: Borrar claves y llavero
         if: always()
         run: |
+          # La app subida va firmada por Apple en la nube; el certificado temporal ya no hace falta.
+          [ -f "$RUNNER_TEMP/claves/cert_id.txt" ] && python3 ci/firma.py --revocar "$(cat "$RUNNER_TEMP/claves/cert_id.txt")" || true
           security delete-keychain "$RUNNER_TEMP/firma.keychain-db" 2>/dev/null || true
           rm -rf "$RUNNER_TEMP/claves" ~/Library/MobileDevice/Provisioning\ Profiles/*.mobileprovision
