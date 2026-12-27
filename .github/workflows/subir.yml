@@ -10,7 +10,7 @@ permissions:
 concurrency: { group: firma-apple, cancel-in-progress: false }
 jobs:
   subir:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       TEAM: ${{ secrets.APPLE_TEAM_ID }}
